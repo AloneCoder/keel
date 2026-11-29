@@ -1,31 +1,44 @@
-# Keel
+# ![Keel](.github/keel-banner.webp)
 
-[Русская версия](README.ru.md)
+**Keel is a PHP 8.4+ microframework for APIs and web applications.** The same controllers run
+under PHP-FPM and in long-lived FrankenPHP or RoadRunner workers.
 
-A small, worker-first PHP micro-framework: PSR-7/11/14/15/17 all the way, attribute-based
-routing with scoped discovery, a compiled container and router, and the same code running
-under php-fpm, FrankenPHP worker mode and RoadRunner.
+[Documentation](https://alonecoder.github.io/keel/) · [Changelog](CHANGELOG.md) · [Русский](README.ru.md)
 
-Status: 1.7.0, API frozen under semantic versioning. Documentation site: https://alonecoder.github.io/keel/ Start with `composer create-project keel/skeleton my-app`. See [CHANGELOG.md](CHANGELOG.md) and the roadmap below.
-
-- [Container](docs/en/container.md) · [по-русски](docs/ru/container.md)
-- [Routing](docs/en/routing.md) · [по-русски](docs/ru/routing.md)
-- [HTTP and kernel](docs/en/http.md) · [по-русски](docs/ru/http.md)
-- [Runtimes: php-fpm, FrankenPHP, RoadRunner](docs/en/runtime.md) · [по-русски](docs/ru/runtime.md)
-- [Application: config, discovery, events, console](docs/en/app.md) · [по-русски](docs/ru/app.md)
-- [Testing](docs/en/testing.md) · [по-русски](docs/ru/testing.md)
-- [Sessions and signed cookies](docs/en/session.md) · [по-русски](docs/ru/session.md)
-- [Authentication and rate limiting](docs/en/auth.md) · [по-русски](docs/ru/auth.md)
-- [OpenAPI](docs/en/openapi.md) · [по-русски](docs/ru/openapi.md)
-- [Health and metrics](docs/en/observability.md) · [по-русски](docs/ru/observability.md)
-- [Database](docs/en/database.md), [Templates](docs/en/views.md), [Cache](docs/en/cache.md), [HTTP client](docs/en/http-client.md) · [по-русски](docs/ru/database.md)
-- [File storage](docs/en/storage.md), [Localization](docs/en/i18n.md), [Mail](docs/en/mail.md) · [по-русски](docs/ru/storage.md)
-- [API stability](docs/en/api.md) · [по-русски](docs/ru/api.md)
-
-Try the example:
+## Quick start
 
 ```bash
+composer create-project keel/skeleton my-app
+cd my-app
+composer serve
+```
+
+Open `http://127.0.0.1:8080/` to see `{"hello":"keel"}`. The [starter controller](https://github.com/AloneCoder/keel-skeleton/blob/v1.2.0/src/Controller/HomeController.php) also shows how to render a Twig page and validate a JSON request.
+
+## Documentation
+
+Keel uses PSR-7 messages, PSR-15 middleware and PHP attributes for routing. For production,
+it can compile the service container and cache the routes.
+
+- **Core** · [Container](docs/en/container.md) · [Routing](docs/en/routing.md) · [HTTP and kernel](docs/en/http.md)
+- **Applications** · [Configuration, discovery and console](docs/en/app.md) · [Runtimes](docs/en/runtime.md) · [Testing](docs/en/testing.md)
+- **APIs** · [Sessions and signed cookies](docs/en/session.md) · [Authentication and rate limiting](docs/en/auth.md) · [OpenAPI](docs/en/openapi.md) · [Health and metrics](docs/en/observability.md)
+- **Integrations** · [Database](docs/en/database.md) · [Templates](docs/en/views.md) · [Cache](docs/en/cache.md) · [HTTP client](docs/en/http-client.md) · [File storage](docs/en/storage.md) · [Localization](docs/en/i18n.md) · [Mail](docs/en/mail.md)
+
+Keel follows semantic versioning. See [API stability](docs/en/api.md) for the public API guarantees.
+
+## Run the repository example
+
+From the root of this checkout, install the dependencies and start the example server.
+
+```bash
+composer install
 php -S 127.0.0.1:8080 -t examples/hello/public examples/hello/public/index.php
+```
+
+In a second terminal, request a page and list the routes.
+
+```bash
 curl http://127.0.0.1:8080/hello/world
 php examples/hello/bin/console keel:routes
 ```
@@ -37,7 +50,7 @@ The console ships `keel:routes`, `keel:compile`, `keel:cache-clear`, `keel:debug
 commands, middleware, listeners, health checks, authenticators and policies; see
 [Application](docs/en/app.md).
 
-Requirements: PHP >= 8.4.
+## Development
 
 ```bash
 composer install

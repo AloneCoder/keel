@@ -1,31 +1,44 @@
-# Keel
+# ![Keel](.github/keel-banner.webp)
 
-[English version](README.md)
+**Keel — микрофреймворк для API и веб-приложений на PHP 8.4+.** Одни и те же контроллеры
+работают под PHP-FPM и в долгоживущих воркерах FrankenPHP или RoadRunner.
 
-Небольшой worker-first микро-фреймворк на PHP: PSR-7/11/14/15/17 целиком, роутинг на
-атрибутах с ограниченным discovery, компилируемые контейнер и роутер, и один и тот же код
-под php-fpm, FrankenPHP worker mode и RoadRunner.
+[Документация](https://alonecoder.github.io/keel/ru/) · [История изменений](CHANGELOG.md) · [English](README.md)
 
-Статус: 1.7.0, API заморожен под семантическое версионирование. Сайт документации: https://alonecoder.github.io/keel/ru/ Начать проект: `composer create-project keel/skeleton my-app`. См. [CHANGELOG.md](CHANGELOG.md) и дорожную карту ниже.
-
-- [Контейнер](docs/ru/container.md) · [English](docs/en/container.md)
-- [Роутинг](docs/ru/routing.md) · [English](docs/en/routing.md)
-- [HTTP и ядро](docs/ru/http.md) · [English](docs/en/http.md)
-- [Рантаймы: php-fpm, FrankenPHP, RoadRunner](docs/ru/runtime.md) · [English](docs/en/runtime.md)
-- [Приложение: конфиг, discovery, события, консоль](docs/ru/app.md) · [English](docs/en/app.md)
-- [Тестирование](docs/ru/testing.md) · [English](docs/en/testing.md)
-- [Сессии и подписанные cookie](docs/ru/session.md) · [English](docs/en/session.md)
-- [Аутентификация и лимиты](docs/ru/auth.md) · [English](docs/en/auth.md)
-- [OpenAPI](docs/ru/openapi.md) · [English](docs/en/openapi.md)
-- [Здоровье и метрики](docs/ru/observability.md) · [English](docs/en/observability.md)
-- [База данных](docs/ru/database.md), [Шаблоны](docs/ru/views.md), [Кэш](docs/ru/cache.md), [HTTP-клиент](docs/ru/http-client.md) · [English](docs/en/database.md)
-- [Файловое хранилище](docs/ru/storage.md), [Локализация](docs/ru/i18n.md), [Почта](docs/ru/mail.md) · [English](docs/en/storage.md)
-- [Стабильность API](docs/ru/api.md) · [English](docs/en/api.md)
-
-Попробовать пример:
+## Быстрый старт
 
 ```bash
+composer create-project keel/skeleton my-app
+cd my-app
+composer serve
+```
+
+Откройте `http://127.0.0.1:8080/` — в ответ придёт `{"hello":"keel"}`. В [контроллере стартового проекта](https://github.com/AloneCoder/keel-skeleton/blob/v1.2.0/src/Controller/HomeController.php) также есть примеры рендеринга страницы на Twig и валидации JSON-запроса.
+
+## Документация
+
+Keel использует HTTP-сообщения PSR-7, middleware PSR-15 и PHP-атрибуты для маршрутизации.
+При подготовке к деплою можно скомпилировать контейнер сервисов и закэшировать маршруты.
+
+- **Ядро** · [Контейнер](docs/ru/container.md) · [Маршрутизация](docs/ru/routing.md) · [HTTP и ядро](docs/ru/http.md)
+- **Приложение** · [Конфигурация, обнаружение классов и консоль](docs/ru/app.md) · [Среды выполнения](docs/ru/runtime.md) · [Тестирование](docs/ru/testing.md)
+- **API** · [Сессии и подписанные cookie](docs/ru/session.md) · [Аутентификация и лимиты запросов](docs/ru/auth.md) · [OpenAPI](docs/ru/openapi.md) · [Проверки состояния и метрики](docs/ru/observability.md)
+- **Интеграции** · [База данных](docs/ru/database.md) · [Шаблоны](docs/ru/views.md) · [Кэш](docs/ru/cache.md) · [HTTP-клиент](docs/ru/http-client.md) · [Файловое хранилище](docs/ru/storage.md) · [Локализация](docs/ru/i18n.md) · [Почта](docs/ru/mail.md)
+
+Keel следует семантическому версионированию. Гарантии совместимости описаны в [политике стабильности API](docs/ru/api.md).
+
+## Запуск примера из репозитория
+
+В корне репозитория установите зависимости и запустите сервер.
+
+```bash
+composer install
 php -S 127.0.0.1:8080 -t examples/hello/public examples/hello/public/index.php
+```
+
+Во втором терминале запросите страницу и выведите список маршрутов.
+
+```bash
 curl http://127.0.0.1:8080/hello/world
 php examples/hello/bin/console keel:routes
 ```
@@ -37,7 +50,7 @@ php examples/hello/bin/console keel:routes
 middleware, слушателей, проверок здоровья, аутентификаторов и политик; см.
 [Приложение](docs/ru/app.md).
 
-Требования: PHP >= 8.4.
+## Разработка
 
 ```bash
 composer install
