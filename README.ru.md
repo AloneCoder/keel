@@ -3,12 +3,13 @@
 **Keel — микрофреймворк для API и веб-приложений на PHP 8.4+.** Одни и те же контроллеры
 работают под PHP-FPM и в долгоживущих воркерах FrankenPHP или RoadRunner.
 
-[Документация](https://alonecoder.github.io/keel/ru/) · [История изменений](CHANGELOG.md) · [English](README.md)
+[Документация](https://alonecoder.github.io/keel/ru/) · [Изменения](CHANGELOG.md) · [English](README.md)
 
 ## Быстрый старт
 
+Создайте приложение командой `composer create-project keel/skeleton my-app`, затем запустите локальный сервер.
+
 ```bash
-composer create-project keel/skeleton my-app
 cd my-app
 composer serve
 ```

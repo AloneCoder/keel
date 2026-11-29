@@ -7,8 +7,9 @@ under PHP-FPM and in long-lived FrankenPHP or RoadRunner workers.
 
 ## Quick start
 
+Create an app with `composer create-project keel/skeleton my-app`, then start its development server.
+
 ```bash
-composer create-project keel/skeleton my-app
 cd my-app
 composer serve
 ```
