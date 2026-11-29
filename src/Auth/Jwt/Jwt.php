@@ -51,7 +51,7 @@ final class Jwt
         }
         $header = ['typ' => 'JWT', 'alg' => $algorithm] + ($keyId === null ? [] : ['kid' => $keyId]) + $header;
         $input = self::base64UrlEncode(json_encode($header, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES))
-            . '.' . self::base64UrlEncode(json_encode($claims, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES));
+            . '.' . self::base64UrlEncode(json_encode((object) $claims, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES));
 
         return $input . '.' . self::base64UrlEncode(self::sign($input, $key, $algorithm));
     }
@@ -110,7 +110,7 @@ final class Jwt
         } catch (\JsonException $e) {
             throw new JwtException(sprintf('JWT %s is not JSON', $part), previous: $e);
         }
-        if (!is_array($decoded) || ($decoded !== [] && array_is_list($decoded))) {
+        if (!is_array($decoded) || !str_starts_with(ltrim($json), '{')) {
             throw new JwtException(sprintf('JWT %s must be a JSON object', $part));
         }
 

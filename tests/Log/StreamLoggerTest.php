@@ -50,6 +50,28 @@ final class StreamLoggerTest extends TestCase
         self::assertSame('2026-01-02T03:04:05.000+00:00', $error['context']['when']);
     }
 
+    public function testUnprintableValuesDoNotDiscardOtherContext(): void
+    {
+        $logger = new StreamLogger(new LoggerConfig($this->file));
+        $brokenText = new class implements \Stringable {
+            public function __toString(): string
+            {
+                throw new \RuntimeException();
+            }
+        };
+        $brokenJson = new class implements \JsonSerializable {
+            public function jsonSerialize(): mixed
+            {
+                throw new \RuntimeException();
+            }
+        };
+        $logger->info('record {id}', ['text' => $brokenText, 'json' => $brokenJson, 'id' => 7]);
+        $record = json_decode((string) file_get_contents($this->file), true, flags: \JSON_THROW_ON_ERROR);
+        self::assertIsArray($record);
+        self::assertSame('record 7', $record['message']);
+        self::assertSame(['text' => $brokenText::class, 'json' => $brokenJson::class, 'id' => 7], $record['context']);
+    }
+
     public function testPlainTextFormat(): void
     {
         $logger = new StreamLogger(new LoggerConfig($this->file, json: false));

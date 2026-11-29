@@ -14,7 +14,9 @@ use Keel\Container\Container;
 use Keel\Container\Definitions;
 use Keel\Container\Exception\ContainerException;
 use Keel\Discovery\ServiceDiscovery;
+use Keel\Event\EventDispatcher;
 use Keel\Event\ListenerProvider;
+use Keel\Log\StreamLogger;
 use Keel\Testing\TestClient;
 use Keel\Tests\App\Fixtures\ClockInstanceProvider;
 use Keel\Tests\App\Fixtures\NullLoggerProvider;
@@ -23,6 +25,7 @@ use Keel\Tests\App\Fixtures\Project\Src\GreetingLogInterface;
 use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
@@ -52,6 +55,8 @@ final class AppTest extends TestCase
         $app = App::boot(self::PROJECT, $this->env('dev', true));
 
         self::assertInstanceOf(Container::class, $app->container);
+        self::assertSame($app->container->get(EventDispatcher::class), $app->container->get(EventDispatcherInterface::class));
+        self::assertSame($app->container->get(StreamLogger::class), $app->container->get(LoggerInterface::class));
         self::assertSame('dev', $app->config->env);
         self::assertSame($this->cacheDir, $app->config->cacheDir());
         self::assertSame('Hi', $app->container->get(GreetingConfig::class)->prefix);

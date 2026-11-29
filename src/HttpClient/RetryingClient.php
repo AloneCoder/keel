@@ -9,6 +9,7 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\StreamInterface;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -45,15 +46,15 @@ final class RetryingClient implements ClientInterface
 
     public function sendRequest(RequestInterface $request): ResponseInterface
     {
-        $repeatable = $this->repeatable($request);
+        $offset = $this->retryOffset($request);
         for ($attempt = 1; ; $attempt++) {
-            $final = !$repeatable || $attempt >= $this->config->maxAttempts;
+            $final = $offset === null || $attempt >= $this->config->maxAttempts;
             try {
                 $response = $this->client->sendRequest($request);
             } catch (CircuitOpenException $e) {
                 throw $e;
             } catch (NetworkExceptionInterface $e) {
-                if ($final) {
+                if ($final || !self::restoreBody($request->getBody(), $offset)) {
                     throw $e;
                 }
                 $this->wait($request, $attempt, $this->backoff($attempt), $e->getMessage());
@@ -65,22 +66,45 @@ final class RetryingClient implements ClientInterface
                 return $response;
             }
             $delay = $this->retryAfter($response) ?? $this->backoff($attempt);
-            if ($delay > $this->config->maxDelay) {
+            if ($delay > $this->config->maxDelay || !self::restoreBody($request->getBody(), $offset)) {
                 return $response;
             }
             $this->wait($request, $attempt, $delay, 'status ' . $status);
         }
     }
 
-    private function repeatable(RequestInterface $request): bool
+    private function retryOffset(RequestInterface $request): ?int
     {
         $header = $this->config->idempotencyHeader;
-        if (!in_array(strtoupper($request->getMethod()), $this->config->methods, true) && ($header === null || !$request->hasHeader($header))) {
-            return false;
+        $key = $header === null ? '' : trim($request->getHeaderLine($header));
+        if ($this->config->maxAttempts === 1 || (!in_array(strtoupper($request->getMethod()), $this->config->methods, true) && ($key === '' || $key === '""'))) {
+            return null;
         }
         $body = $request->getBody();
 
-        return $body->getSize() === 0 || $body->isSeekable();
+        try {
+            if ($body->isSeekable()) {
+                return $body->tell();
+            }
+
+            return $body->getSize() === 0 && $body->eof() ? 0 : null;
+        } catch (\RuntimeException) {
+            return null;
+        }
+    }
+
+    private static function restoreBody(StreamInterface $body, int $offset): bool
+    {
+        try {
+            if (!$body->isSeekable()) {
+                return $offset === 0 && $body->isReadable() && $body->getSize() === 0 && $body->eof();
+            }
+            $body->seek($offset);
+
+            return true;
+        } catch (\RuntimeException) {
+            return false;
+        }
     }
 
     private function backoff(int $attempt): float
@@ -124,10 +148,6 @@ final class RetryingClient implements ClientInterface
         ]);
         if ($delay > 0) {
             ($this->sleep)($delay);
-        }
-        $body = $request->getBody();
-        if ($body->isSeekable()) {
-            $body->rewind();
         }
     }
 }

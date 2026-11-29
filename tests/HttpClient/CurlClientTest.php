@@ -6,6 +6,7 @@ namespace Keel\Tests\HttpClient;
 
 use Keel\Container\Container;
 use Keel\Container\Definitions;
+use Keel\Http\Stream\IteratorStream;
 use Keel\HttpClient\CircuitBreaker;
 use Keel\HttpClient\CircuitBreakerClient;
 use Keel\HttpClient\CircuitBreakerConfig;
@@ -143,6 +144,20 @@ final class CurlClientTest extends TestCase
         $head = $this->client()->sendRequest(new Request('HEAD', self::$base . '/status?code=404'));
         self::assertSame(404, $head->getStatusCode());
         self::assertSame('', (string) $head->getBody());
+    }
+
+    public function testRedirectReplaysStreamedBodyAndDropsEntityHeadersWhenChangingMethod(): void
+    {
+        $client = $this->client(new HttpClientConfig(headers: ['Content-Type' => 'text/plain']));
+        $request = new Request('POST', self::$base . '/redirect?to=/file..&code=307', [], new IteratorStream(['ab', 'cd']));
+        $echo = self::echoed((string) $client->sendRequest($request)->getBody());
+        self::assertSame('abcd', $echo['body']);
+        self::assertSame('/file..', $echo['path']);
+        self::assertSame('text/plain', $echo['content_type']);
+
+        $echo = self::echoed((string) $client->sendRequest(new Request('POST', self::$base . '/redirect', [], 'body'))->getBody());
+        self::assertSame('GET', $echo['method']);
+        self::assertNull($echo['content_type']);
     }
 
     public function testRedirectsFollowTheConfig(): void

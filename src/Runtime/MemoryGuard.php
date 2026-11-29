@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keel\Runtime;
 
+use Keel\Http\Middleware\BodyLimitConfig;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -47,20 +48,11 @@ final class MemoryGuard
      */
     public static function parseSize(string $value): int
     {
-        $value = trim($value);
-        if (preg_match('/^(\d+)\s*([KMG])?B?$/i', $value, $parts) !== 1) {
+        try {
+            return BodyLimitConfig::parseSize($value);
+        } catch (\InvalidArgumentException) {
             return 0;
         }
-
-        $bytes = (int) $parts[1];
-        $bytes *= match (strtoupper($parts[2] ?? '')) {
-            'K' => 1024,
-            'M' => 1024 ** 2,
-            'G' => 1024 ** 3,
-            default => 1,
-        };
-
-        return $bytes;
     }
 
     public function limit(): int

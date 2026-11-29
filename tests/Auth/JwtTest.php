@@ -196,6 +196,10 @@ final class JwtTest extends TestCase
 
     public function testJwkFiltering(): void
     {
+        self::assertNull(JwtKey::fromJwk(self::$keys['RSA']['jwk'] + ['key_ops' => ['encrypt']]));
+        self::assertInstanceOf(JwtKey::class, JwtKey::fromJwk(self::$keys['RSA']['jwk'] + ['key_ops' => ['verify']]));
+        $zero = Jwt::base64UrlEncode(str_repeat("\0", 32));
+        self::assertNull(JwtKey::fromJwk(['kty' => 'EC', 'crv' => 'P-256', 'x' => $zero, 'y' => $zero]));
         self::assertNull(JwtKey::fromJwk(['kty' => 'RSA', 'use' => 'enc', 'n' => 'AQAB', 'e' => 'AQAB']), 'encryption keys are skipped');
         self::assertNull(JwtKey::fromJwk(['kty' => 'EC', 'crv' => 'secp256k1', 'x' => 'AA', 'y' => 'AA']));
         self::assertNull(JwtKey::fromJwk(['kty' => 'RSA', 'alg' => 'PS256', 'n' => 'AQAB', 'e' => 'AQAB']));
@@ -261,6 +265,7 @@ final class JwtTest extends TestCase
             'a.b' => 'A JWT has three dot-separated parts',
             'a+b.c.d' => 'Invalid base64url data',
             Jwt::base64UrlEncode('[1]') . '.e30.' => 'JWT header must be a JSON object',
+            'e30.' . Jwt::base64UrlEncode('[]') . '.' => 'JWT claims must be a JSON object',
             Jwt::base64UrlEncode('{') . '.e30.' => 'JWT header is not JSON',
             str_repeat('a', Jwt::MAX_LENGTH + 1) => 'Token too long',
         ] as $token => $reason) {
@@ -272,6 +277,7 @@ final class JwtTest extends TestCase
             }
         }
         self::assertSame([], Jwt::parse(Jwt::base64UrlEncode('{"alg":"HS256"}') . '.e30.')['claims']);
+        self::assertSame([], Jwt::parse(Jwt::encode([], self::SECRET))['claims']);
 
         foreach ([
             static fn() => Jwt::encode([], self::SECRET, 'PS256'),

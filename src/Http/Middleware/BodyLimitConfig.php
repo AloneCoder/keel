@@ -42,22 +42,27 @@ final readonly class BodyLimitConfig
     public static function parseSize(int|string $size): int
     {
         if (is_int($size)) {
-            $bytes = $size;
-        } elseif (preg_match('/^\s*(\d+)\s*([KMG])?B?\s*$/i', $size, $parts) === 1) {
-            $bytes = (int) $parts[1] * match (strtoupper($parts[2] ?? '')) {
-                'K' => 1024,
-                'M' => 1024 ** 2,
-                'G' => 1024 ** 3,
-                default => 1,
-            };
-        } else {
+            if ($size < 0) {
+                throw new \InvalidArgumentException('A body size limit must not be negative');
+            }
+
+            return $size;
+        }
+        if (preg_match('/^\s*(\d+)\s*([KMG])?B?\s*$/i', $size, $parts) !== 1) {
             throw new \InvalidArgumentException(sprintf('"%s" is not a size: use bytes or a number with K, M or G', $size));
         }
-        if ($bytes < 0) {
-            throw new \InvalidArgumentException('A body size limit must not be negative');
+        $multiplier = match (strtoupper($parts[2] ?? '')) {
+            'K' => 1024,
+            'M' => 1024 ** 2,
+            'G' => 1024 ** 3,
+            default => 1,
+        };
+        $amount = filter_var(ltrim($parts[1], '0') ?: '0', \FILTER_VALIDATE_INT);
+        if ($amount === false || $amount > intdiv(\PHP_INT_MAX, $multiplier)) {
+            throw new \InvalidArgumentException('The body size limit exceeds the integer range');
         }
 
-        return $bytes;
+        return $amount * $multiplier;
     }
 
     /**

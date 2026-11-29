@@ -196,6 +196,15 @@ abstract class ContainerBehaviourTestCase extends TestCase
         self::assertSame(1, $lazy->resets, 'initialized lazy services are reset like any other');
     }
 
+    public function testSameInstanceRegisteredTwiceIsResetOnce(): void
+    {
+        $cache = new RequestCache();
+        $definitions = new Definitions()->instance('cache', $cache)->instance(RequestCache::class, $cache);
+        $this->createContainer($definitions)->reset();
+
+        self::assertSame(1, $cache->resets);
+    }
+
     public function testCircularDependencyIsReported(): void
     {
         $container = $this->createContainer(new Definitions());

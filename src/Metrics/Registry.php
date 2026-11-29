@@ -127,7 +127,16 @@ final class Registry
             throw new \InvalidArgumentException(sprintf('Invalid metric name "%s"', $name));
         }
         sort($buckets);
-        $this->metrics[$name] = ['type' => $type, 'help' => $help, 'labels' => $labels, 'buckets' => $buckets];
+        $bounds = [];
+        foreach ($buckets as $bound) {
+            if (!is_finite($bound)) {
+                throw new \InvalidArgumentException(sprintf('Metric "%s" needs finite histogram bounds', $name));
+            }
+            if ($bounds === [] || $bound != $bounds[array_key_last($bounds)]) {
+                $bounds[] = $bound;
+            }
+        }
+        $this->metrics[$name] = ['type' => $type, 'help' => $help, 'labels' => $labels, 'buckets' => $bounds];
 
         return $this;
     }

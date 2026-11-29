@@ -105,6 +105,9 @@ final class InputTest extends TestCase
         $client->withCookie('theme', 'dark')->get('/scalars', ['X-Count' => '1', 'X-Flag' => 'true'])->assertOk()->assertJson(['theme' => 'dark', 'flag' => true]);
         $client->get('/scalars')->assertProblem(400, 'Missing header "X-Count"');
         $client->get('/scalars', ['X-Count' => 'x'])->assertProblem(400, 'Invalid request data', ['X-Count: must be an integer']);
+        self::assertSame('admin', $client->get('/role?role=admin')->assertOk()->body());
+        self::assertSame('user', $client->get('/role')->assertOk()->body());
+        $client->get('/role?role=unknown')->assertProblem(400, 'Invalid request data', ['role: must be one of user, admin']);
 
         $this->expectException(\InvalidArgumentException::class);
         new FromHeader('');

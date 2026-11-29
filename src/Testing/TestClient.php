@@ -57,7 +57,7 @@ final class TestClient
     public function withHeader(string $name, string $value): self
     {
         $clone = clone $this;
-        $clone->headers[$name] = $value;
+        $clone->headers[strtolower($name)] = $value;
 
         return $clone;
     }
@@ -132,7 +132,7 @@ final class TestClient
      */
     public function json(string $method, string $uri, array $data = [], array $headers = []): TestResponse
     {
-        $headers += ['Content-Type' => 'application/json', 'Accept' => 'application/json'];
+        $headers = array_change_key_case($headers) + ['content-type' => 'application/json', 'accept' => 'application/json'];
 
         return $this->request($method, $uri, $headers, json_encode($data, \JSON_THROW_ON_ERROR));
     }
@@ -143,10 +143,10 @@ final class TestClient
      */
     public function request(string $method, string $uri, array $headers = [], array|string|null $body = null): TestResponse
     {
-        $headers = $headers + $this->headers;
+        $headers = array_change_key_case($headers) + $this->headers;
         $raw = is_string($body) ? $body : '';
         if (is_array($body)) {
-            $headers += ['Content-Type' => 'application/x-www-form-urlencoded'];
+            $headers += ['content-type' => 'application/x-www-form-urlencoded'];
             $raw = http_build_query($body, '', '&', \PHP_QUERY_RFC3986);
         }
 

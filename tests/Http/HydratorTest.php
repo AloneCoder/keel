@@ -122,11 +122,36 @@ final class HydratorTest extends TestCase
         self::assertSame(42, $user->ref);
     }
 
+    public function testOutOfRangeFloatInputIsRejected(): void
+    {
+        $this->expectException(BadRequestException::class);
+        new Hydrator()->float('1e9999', 'n');
+    }
+
     public function testNullForNonNullableIsAnError(): void
     {
         $this->expectException(BadRequestException::class);
         $this->expectExceptionMessage('Invalid request data');
         new Hydrator()->hydrate(SearchQuery::class, ['q' => null]);
+    }
+
+    public function testErrorInAnEarlierFieldDoesNotSuppressNestedConstructorValidation(): void
+    {
+        try {
+            new Hydrator()->hydrate(Booking::class, ['range' => ['start' => 5, 'end' => 1]]);
+            self::fail('expected invalid booking');
+        } catch (BadRequestException $e) {
+            self::assertSame(['title: field is required', 'range: end must not be before start'], $e->errors);
+        }
+    }
+
+    public function testIntegerBackedEnumsUseTheWholeSignedIntegerRange(): void
+    {
+        $parameter = new \ReflectionFunction(static fn(Quantity $n): Quantity => $n)->getParameters()[0];
+        $hydrator = new Hydrator();
+        self::assertSame(Quantity::MinusOne, $hydrator->cast('-1', $parameter, 'n'));
+        $this->expectException(BadRequestException::class);
+        $hydrator->cast(\PHP_INT_MAX . '0', $parameter, 'n');
     }
 
 
@@ -152,4 +177,10 @@ final class HydratorTest extends TestCase
         $this->expectExceptionMessage('lookup table not loaded');
         new Hydrator()->hydrate(BrokenDto::class, ['name' => 'x']);
     }
+}
+
+enum Quantity: int
+{
+    case MinusOne = -1;
+    case Max = \PHP_INT_MAX;
 }

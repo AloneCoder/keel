@@ -98,6 +98,9 @@ final class JwtKey
         if ($use !== null && $use !== 'sig') {
             return null;
         }
+        if (array_key_exists('key_ops', $jwk) && (!is_array($jwk['key_ops']) || !in_array('verify', $jwk['key_ops'], true))) {
+            return null;
+        }
         $id = $string('kid');
         $algorithm = $string('alg');
         if ($algorithm !== null && !isset(Jwt::ALGORITHMS[$algorithm])) {
@@ -110,7 +113,7 @@ final class JwtKey
                     ? self::publicKey(Der::rsaPublicKey(Jwt::base64UrlDecode($n), Jwt::base64UrlDecode($e)), $id, $algorithm)
                     : null,
                 'EC' => ($crv = $string('crv')) !== null && isset(Jwt::CURVES[$crv]) && ($x = $string('x')) !== null && ($y = $string('y')) !== null
-                    ? new self('EC', Der::ecPublicKey($crv, Jwt::base64UrlDecode($x), Jwt::base64UrlDecode($y)), $id, $algorithm, $crv)
+                    ? self::publicKey(Der::ecPublicKey($crv, Jwt::base64UrlDecode($x), Jwt::base64UrlDecode($y)), $id, $algorithm)
                     : null,
                 'OKP' => $string('crv') === 'Ed25519' && ($x = $string('x')) !== null && strlen($raw = Jwt::base64UrlDecode($x)) === \SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES
                     ? new self('OKP', $raw, $id, $algorithm, 'Ed25519')

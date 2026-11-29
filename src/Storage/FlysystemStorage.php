@@ -50,9 +50,12 @@ final class FlysystemStorage implements Storage
         if (!is_resource($stream)) {
             throw new StorageException('The uploaded file has no readable stream');
         }
-        $this->write($path, $stream);
-        if (is_resource($stream)) {
-            fclose($stream);
+        try {
+            $this->write($path, $stream);
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
         }
     }
 

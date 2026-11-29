@@ -172,20 +172,76 @@ final class InstallAndAiCommandsTest extends TestCase
             'a short name that is taken stays fully qualified',
         );
 
-        $pairs = "<?php\n\nreturn new HttpConfig(middleware: [\n    [A::class, ['limit' => [1, 2]]],\n    [B::class, []] // throttled\n]);\n";
+        $pairs = "<?php\n\nreturn new \\Keel\\Config\\HttpConfig(middleware: [\n    [A::class, ['limit' => [1, 2]]],\n    [B::class, []] // throttled\n]);\n";
         self::assertSame(
-            "<?php\n\nuse Keel\\Http\\Middleware\\CorsMiddleware;\n\nreturn new HttpConfig(middleware: [\n    [A::class, ['limit' => [1, 2]]],\n    [B::class, []], // throttled\n    CorsMiddleware::class,\n]);\n",
+            "<?php\n\nuse Keel\\Http\\Middleware\\CorsMiddleware;\n\nreturn new \\Keel\\Config\\HttpConfig(middleware: [\n    [A::class, ['limit' => [1, 2]]],\n    [B::class, []], // throttled\n    CorsMiddleware::class,\n]);\n",
             ConfigEditor::add($pairs, HttpConfig::class, CorsMiddleware::class),
             'nested [class, arguments] pairs and a trailing comment',
         );
-        $closingOnLastLine = "<?php\nreturn new HttpConfig([\n    A::class]);\n";
+        $closingOnLastLine = "<?php\nreturn new \\Keel\\Config\\HttpConfig([\n    A::class]);\n";
         self::assertSame(
-            "<?php\n\nuse Keel\\Http\\Middleware\\CorsMiddleware;\n\nreturn new HttpConfig([\n    A::class,\n    CorsMiddleware::class,\n]);\n",
+            "<?php\n\nuse Keel\\Http\\Middleware\\CorsMiddleware;\n\nreturn new \\Keel\\Config\\HttpConfig([\n    A::class,\n    CorsMiddleware::class,\n]);\n",
             ConfigEditor::add($closingOnLastLine, HttpConfig::class, CorsMiddleware::class),
         );
         self::assertNull(ConfigEditor::add("<?php\nreturn \$config;\n", HttpConfig::class, CorsMiddleware::class));
         self::assertNull(ConfigEditor::add("<?php\nreturn new HttpConfig(\$middleware);\n", HttpConfig::class, CorsMiddleware::class));
         self::assertNull(ConfigEditor::add("<?php\nreturn new OtherConfig([]);\n", HttpConfig::class, CorsMiddleware::class));
+    }
+
+    public function testEditorChangesOnlyTheRegisteredClassesAndLoadsOnTheNextRun(): void
+    {
+        $path = $this->project . '/config/services.php';
+        $samples = [
+            <<<'PHP'
+                <?php declare(strict_types=1); namespace Shop; use Keel\Config\ServicesConfig as Services; use Keel\Cache\CacheProvider as Cache;
+                $example = '\Keel\Cache\CacheProvider::class';
+                $notes = [Cache::class];
+                return new Services(providers: [
+                    // Cache::class
+                    \Keel\Redis\RedisProvider::class, /* first
+                    provider */
+                ]);
+                PHP,
+            <<<'PHP'
+                <?php declare(strict_types=1); use Keel\Config\ServicesConfig; return new ServicesConfig([\Keel\Redis\RedisProvider::class]);
+                PHP,
+            <<<'PHP'
+                <?php
+                use Keel\Config\ServicesConfig;
+                $original = CacheProvider::class;
+                return static function () use ($original) {
+                    if ($original !== 'CacheProvider') {
+                        throw new \LogicException('The meaning of an unrelated class reference changed');
+                    }
+                    return new ServicesConfig([\Keel\Redis\RedisProvider::class]);
+                };
+                PHP,
+        ];
+        foreach ($samples as $source) {
+            file_put_contents($path, $source);
+            self::assertSame(ConfigEditor::ADDED, ConfigEditor::addToFile($path, ServicesConfig::class, CacheProvider::class, 'providers'));
+            $services = require $path;
+            if ($services instanceof \Closure) {
+                $services = $services();
+            }
+            self::assertInstanceOf(ServicesConfig::class, $services);
+            self::assertSame([RedisProvider::class, CacheProvider::class], $services->providers);
+            $installed = file_get_contents($path);
+            self::assertSame(ConfigEditor::PRESENT, ConfigEditor::addToFile($path, ServicesConfig::class, CacheProvider::class, 'providers'));
+            self::assertSame($installed, file_get_contents($path));
+        }
+
+        foreach ([
+            '<?php return new \Other\ServicesConfig([]);',
+            '<?php return new \Keel\Config\ServicesConfig(providers: [] + $more);',
+            '<?php return new \Keel\Config\ServicesConfig(providers: $providers, other: []);',
+            '<?php return new \Keel\Config\ServicesConfig([[\Keel\Cache\CacheProvider::class, \Keel\Redis\RedisProvider::class][1]]);',
+            '<?php use Keel\Config\{ServicesConfig}; return new ServicesConfig([]);',
+        ] as $source) {
+            file_put_contents($path, $source);
+            self::assertSame(ConfigEditor::MANUAL, ConfigEditor::addToFile($path, ServicesConfig::class, CacheProvider::class, 'providers'));
+            self::assertSame($source, file_get_contents($path));
+        }
     }
 
     public function testInstallWritesConfigAndRegistersProvidersAndMiddleware(): void
@@ -232,7 +288,7 @@ final class InstallAndAiCommandsTest extends TestCase
 
     public function testInstallRunsComposerForMissingPackages(): void
     {
-        $fake = $this->project . '/fake-composer';
+        $fake = $this->project . '/fake composer';
         file_put_contents($fake, "#!/bin/sh\necho \"\$@\" > " . escapeshellarg($this->project . '/composer-args') . "\n");
         chmod($fake, 0o755);
         $app = App::boot($this->project, new Env(['APP_ENV' => 'dev', 'APP_DEBUG' => '1']));

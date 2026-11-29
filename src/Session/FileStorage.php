@@ -5,14 +5,13 @@ declare(strict_types=1);
 namespace Keel\Session;
 
 use Keel\Storage\PrivateDirectory;
+use Keel\Storage\StateFile;
 
 /**
  * One JSON file per session with a lazily run, probabilistic garbage collection of expired files.
  *
- * Files are 0600 in a 0700 directory. The directory may not be a symlink, world-writable, owned
- * by another user or inside a world-writable directory without the sticky bit (a shared temp dir is
- * where another local user plants one), and that is checked on every access, as it can be swapped
- * while a worker runs. Concurrent requests of one session are not locked against each other: the
+ * Files are 0600 in a 0700 directory. PrivateDirectory checks ownership, permissions and
+ * ancestors on access because the directory can change while a worker runs. Concurrent requests of one session are not locked against each other: the
  * last write wins.
  */
 final class FileStorage implements SessionStorageInterface, SessionExpiry
@@ -39,7 +38,7 @@ final class FileStorage implements SessionStorageInterface, SessionExpiry
 
         $payload = json_encode(['exp' => time() + $ttl, 'data' => $data], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
         $temporary = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
-        if (file_put_contents($temporary, $payload, \LOCK_EX) === false || !chmod($temporary, 0o600) || !rename($temporary, $file)) {
+        if (file_put_contents($temporary, $payload, \LOCK_EX) !== strlen($payload) || !chmod($temporary, 0o600) || !StateFile::publish($temporary, $file)) {
             @unlink($temporary);
             throw new \RuntimeException(sprintf('Cannot write session file "%s"', $file));
         }
@@ -53,6 +52,7 @@ final class FileStorage implements SessionStorageInterface, SessionExpiry
     {
         $file = $this->file($id);
         if ($file !== null && is_file($file)) {
+            $this->verify();
             @unlink($file);
         }
     }
@@ -60,20 +60,23 @@ final class FileStorage implements SessionStorageInterface, SessionExpiry
     public function gc(): int
     {
         $removed = 0;
-        foreach (glob($this->directory . '/sess_*.json') ?: [] as $file) {
-            $decoded = json_decode((string) file_get_contents($file), true);
-            if (!is_array($decoded) || !is_int($decoded['exp'] ?? null) || $decoded['exp'] < time()) {
-                @unlink($file);
-                $removed++;
+        $this->verify();
+        foreach (PrivateDirectory::files($this->directory, 'sess_*.json') as $file) {
+            $raw = @file_get_contents($file);
+            if ($raw === false) {
+                continue;
+            }
+            $decoded = json_decode($raw, true);
+            if (!is_array($decoded) || !is_int($decoded['exp'] ?? null) || $decoded['exp'] <= time()) {
+                $removed += (int) StateFile::removeIfUnchanged($file, $raw);
             }
         }
 
         $stale = time() - self::STALE_TEMPORARY;
-        foreach (glob($this->directory . '/sess_*.tmp') ?: [] as $file) {
-            $modified = filemtime($file);
+        foreach (PrivateDirectory::files($this->directory, 'sess_*.tmp') as $file) {
+            $modified = @filemtime($file);
             if ($modified !== false && $modified < $stale) {
-                @unlink($file);
-                $removed++;
+                $removed += (int) @unlink($file);
             }
         }
 
@@ -91,12 +94,16 @@ final class FileStorage implements SessionStorageInterface, SessionExpiry
         }
         $this->verify();
 
-        $decoded = json_decode((string) file_get_contents($file), true);
+        $raw = @file_get_contents($file);
+        if ($raw === false) {
+            return null;
+        }
+        $decoded = json_decode($raw, true);
         if (!is_array($decoded) || !is_int($decoded['exp'] ?? null) || !is_array($decoded['data'] ?? null)) {
             return null;
         }
-        if ($decoded['exp'] < time()) {
-            @unlink($file);
+        if ($decoded['exp'] <= time()) {
+            StateFile::removeIfUnchanged($file, $raw);
 
             return null;
         }
@@ -120,9 +127,7 @@ final class FileStorage implements SessionStorageInterface, SessionExpiry
     }
 
     /**
-     * Refuses a directory someone else can write to: whoever plants sess_<id>.json decides what
-     * that session holds. A symlink, a world-writable directory and one owned by another user
-     * (root only when not group-writable) are refused, as FileCache does.
+     * Refuses a directory someone else can write to: session data must come from a trusted directory.
      */
     private function verify(): void
     {
@@ -131,6 +136,6 @@ final class FileStorage implements SessionStorageInterface, SessionExpiry
 
     private function file(string $id): ?string
     {
-        return preg_match('/^[a-f0-9]{40}$/', $id) === 1 ? $this->directory . '/sess_' . $id . '.json' : null;
+        return preg_match('/^[a-f0-9]{40}$/D', $id) === 1 ? $this->directory . '/sess_' . $id . '.json' : null;
     }
 }

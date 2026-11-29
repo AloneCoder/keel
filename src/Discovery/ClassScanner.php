@@ -6,8 +6,7 @@ namespace Keel\Discovery;
 
 /**
  * Finds class-like declarations in PHP files without loading them: tokens only.
- * Discovery is attribute-driven, so files are tokenized only when they contain "#[" or
- * "extends": a subclass inherits the attributed methods of its parent without repeating them.
+ * Attribute-bearing methods may also come from a parent class or an imported trait.
  *
  * @internal
  */
@@ -16,19 +15,18 @@ final class ClassScanner
     /**
      * @param list<string> $directories
      *
-     * @return array{classes: list<class-string>, files: int, mtime: int}
+     * @return array{classes: list<class-string>, files: int, mtime: int, fingerprint: string}
      */
     public function scan(array $directories): array
     {
         $classes = [];
-        $files = 0;
-        $mtime = 0;
-
-        foreach (self::phpFiles($directories) as $file) {
-            $files++;
-            $mtime = max($mtime, (int) $file->getMTime());
-            $content = @file_get_contents($file->getPathname());
-            if ($content === false || (!str_contains($content, '#[') && !str_contains($content, 'extends'))) {
+        $files = self::metadata($directories);
+        foreach (array_keys($files) as $path) {
+            $content = @file_get_contents($path);
+            if ($content === false) {
+                throw new \RuntimeException(sprintf('Cannot read discovery file "%s"', $path));
+            }
+            if (!self::mayHaveAttributes($content)) {
                 continue;
             }
 
@@ -39,26 +37,59 @@ final class ClassScanner
 
         sort($classes);
 
-        return ['classes' => array_values(array_unique($classes)), 'files' => $files, 'mtime' => $mtime];
+        return ['classes' => array_values(array_unique($classes))] + self::summary($files);
+    }
+
+    private static function mayHaveAttributes(string $source): bool
+    {
+        if (str_contains($source, '#[') || stripos($source, 'extends') !== false) {
+            return true;
+        }
+
+        // A trait use follows the class declaration. Namespace imports alone can be skipped.
+        $lastUse = strripos($source, 'use');
+
+        return $lastUse !== false && preg_match('/\b(?:class|enum)\b/i', substr($source, 0, $lastUse)) === 1;
     }
 
     /**
-     * The freshness part of scan() alone: file count and newest mtime, without reading any file.
-     *
      * @param list<string> $directories
      *
-     * @return array{files: int, mtime: int}
+     * @return array{files: int, mtime: int, fingerprint: string}
      */
     public function stat(array $directories): array
     {
-        $files = 0;
-        $mtime = 0;
-        foreach (self::phpFiles($directories) as $file) {
-            $files++;
-            $mtime = max($mtime, (int) $file->getMTime());
-        }
+        return self::summary(self::metadata($directories));
+    }
 
-        return ['files' => $files, 'mtime' => $mtime];
+    /**
+     * @param list<string> $directories
+     *
+     * @return array<string, array{int, int}>
+     */
+    private static function metadata(array $directories): array
+    {
+        $files = [];
+        foreach (self::phpFiles($directories) as $file) {
+            $files[$file->getPathname()] = [(int) $file->getMTime(), (int) $file->getSize()];
+        }
+        ksort($files);
+
+        return $files;
+    }
+
+    /**
+     * @param array<string, array{int, int}> $files
+     *
+     * @return array{files: int, mtime: int, fingerprint: string}
+     */
+    private static function summary(array $files): array
+    {
+        return [
+            'files' => count($files),
+            'mtime' => $files === [] ? 0 : max(array_column($files, 0)),
+            'fingerprint' => hash('sha256', serialize($files)),
+        ];
     }
 
     /**

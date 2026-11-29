@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keel\Tests\Http;
 
+use Keel\Cache\ArrayCache;
 use Keel\Container\Definitions;
 use Keel\Http\Attribute\CacheControl;
 use Keel\Http\CallableHandler;
@@ -18,6 +19,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\SimpleCache\CacheInterface;
 
 #[CoversClass(HttpCacheMiddleware::class)]
 #[CoversClass(HttpCacheConfig::class)]
@@ -34,6 +36,22 @@ final class HttpCacheTest extends TestCase
         $factory = new Psr17Factory();
 
         return $factory->createResponse($status)->withHeader('Content-Type', 'text/plain')->withBody($factory->createStream($body));
+    }
+
+    public function testOutputCacheHitsPreserveTheRoutePolicyAndConditionalResponses(): void
+    {
+        foreach ([[], [HttpCacheMiddleware::class]] as $middleware) {
+            $definitions = new Definitions();
+            $definitions->instance(CacheInterface::class, new ArrayCache());
+            $client = TestClient::forKernel(Kernel::build($definitions, [CachedController::class], $middleware));
+
+            for ($i = 0; $i < 2; $i++) {
+                $client->get('/uncached')->assertHeader('Cache-Control', 'no-store')->assertHeader('X-Cache', 'MISS');
+            }
+            $client->get('/combined')->assertHeader('Cache-Control', 'public, max-age=45')->assertHeader('X-Cache', 'MISS');
+            $client->get('/combined')->assertHeader('Cache-Control', 'public, max-age=45')->assertHeaderMissing('ETag')->assertHeader('X-Cache', 'HIT');
+            $client->get('/combined', ['If-Modified-Since' => 'Wed, 21 Oct 2015 07:28:00 GMT'])->assertStatus(304)->assertHeader('X-Cache', 'HIT');
+        }
     }
 
     public function testDirectives(): void
@@ -84,6 +102,8 @@ final class HttpCacheTest extends TestCase
         self::assertSame(304, $fresh->getStatusCode());
         self::assertSame('public, max-age=30', $fresh->getHeaderLine('Cache-Control'));
         self::assertFalse($fresh->hasHeader('ETag'));
+        self::assertSame(304, $middleware->process(new ServerRequest('GET', '/', ['If-None-Match' => '*']), self::handler($response))->getStatusCode());
+        self::assertSame(304, $middleware->process(new ServerRequest('GET', '/', ['If-None-Match' => '"a", W/"b,c"']), self::handler($response->withHeader('ETag', '"b,c"')))->getStatusCode());
 
         self::assertSame(200, $middleware->process(new ServerRequest('GET', '/', ['If-Modified-Since' => 'Tue, 20 Oct 2015 07:28:00 GMT']), self::handler($response))->getStatusCode());
         self::assertSame(200, $middleware->process(new ServerRequest('GET', '/', ['If-Modified-Since' => 'garbage']), self::handler($response))->getStatusCode());
@@ -105,5 +125,14 @@ final class HttpCacheTest extends TestCase
         $client->get('/plain')->assertOk()->assertHeaderMissing('Cache-Control')->assertHeaderMissing('ETag');
         $client->get('/own')->assertOk()->assertHeader('Cache-Control', 'no-cache')->assertHeader('ETag', '"handler"');
         $client->get('/own', ['If-None-Match' => '"handler"'])->assertStatus(304)->assertHeader('Last-Modified', 'Wed, 21 Oct 2015 07:28:00 GMT');
+    }
+
+    public function testRouteCachePolicyOverridesGlobalMiddleware(): void
+    {
+        $client = TestClient::forKernel(Kernel::build(new Definitions(), [CachedController::class], [new HttpCacheMiddleware(new Psr17Factory())]));
+
+        $client->get('/secret', ['If-None-Match' => '*'])->assertOk()->assertHeader('Cache-Control', 'no-store')->assertHeaderMissing('ETag');
+        $client->get('/private')->assertOk()->assertHeaderMissing('ETag');
+        self::assertNotSame('', $client->get('/plain')->assertOk()->header('ETag'));
     }
 }

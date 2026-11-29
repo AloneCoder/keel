@@ -110,6 +110,16 @@ final class RuntimeTest extends TestCase
         self::assertSame(1, $kernel->container->get(RequestCounter::class)->resets, 'terminate() reset the counter');
     }
 
+    public function testGlobalsKeepForwardedSchemeAvailableToProxyMiddleware(): void
+    {
+        self::globalsFor('GET', '/');
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+        $request = $this->kernel()->container->get(ServerRequestCreatorInterface::class)->fromGlobals();
+
+        self::assertSame('https', $request->getHeaderLine('X-Forwarded-Proto'));
+        self::assertSame('http', $request->getUri()->getScheme());
+    }
+
     public function testFrankenPhpLoopServesRequestsWithoutLeakingState(): void
     {
         $kernel = $this->kernel();
@@ -294,6 +304,7 @@ final class RuntimeTest extends TestCase
         self::assertSame(262_144, MemoryGuard::parseSize('262144'));
         self::assertSame(0, MemoryGuard::parseSize('-1'), 'unlimited');
         self::assertSame(0, MemoryGuard::parseSize('lots'), 'unparsable means off');
+        self::assertSame(0, MemoryGuard::parseSize(\PHP_INT_MAX . 'G'));
 
         self::assertSame(268_435_456, MemoryGuard::fromEnvironment(['KEEL_MAX_MEMORY' => '256M'])->limit());
         self::assertFalse(MemoryGuard::fromEnvironment(['KEEL_MAX_MEMORY' => '0'])->enabled());

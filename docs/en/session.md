@@ -33,17 +33,15 @@ public function login(#[FromBody] Login $cmd, Session $session): array
 Implement `SessionExpiry` (`expiresAt`) as well and the middleware can refresh ageing sessions
 (below).
 
-**Cookie storage is signed, not revocable.** `destroy()` clears the browser's cookie, but a copy
-of it stays valid until its expiry, and the client may send back any older cookie it kept, so
-state stored there can be rolled back (a consumed flash, an attempt counter). Keep authoritative
-state, and sessions you must be able to end from the server, in `file` or your own storage. Under
-cookie storage `Session::id()` is a fresh random value on every request and `regenerate()`
-changes nothing, so do not bind CSRF tokens or locks to the id there.
+**Cookie storage** includes the session ID in the signed payload. `Session::id()` stays stable
+across requests until `regenerate()` issues a new ID. A client can replay a previously issued
+cookie until it expires, including after logout. Use server-side storage when logout must
+invalidate all copies of a session or when changes to a counter must be authoritative.
 
-**File storage** writes 0600 files into a 0700 directory and refuses a directory that is a
-symbolic link. Set `filePath` to a directory of your own (`var/sessions`): the default,
-`<system temp dir>/keel-sessions`, is shared with every local user of the machine. Concurrent
-requests of one session are not locked against each other; the last write wins.
+**File storage** creates `0600` files in a `0700` directory. The same ownership and permission
+checks as for the [file cache](cache.md#drivers) apply. Set `filePath` to an application-specific
+directory such as `var/sessions` on shared hosts. Concurrent requests for the same session use
+the last completed write.
 
 `Session` API: `get`, `set`, `has`, `remove`, `pull` (flash), `all`, `clear`, `regenerate`,
 `destroy`, `id`, `isNew`. The cookie is sent when the session changed, and also when less than

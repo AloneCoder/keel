@@ -23,6 +23,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 
 #[CoversClass(RetryingClient::class)]
@@ -111,11 +112,49 @@ final class RetryAndCircuitBreakerTest extends TestCase
         self::assertSame([], $this->slept);
     }
 
+    public function testEachAttemptReadsFromTheOriginalBodyOffset(): void
+    {
+        $request = new Request('PUT', '/upload', [], 'prefix:payload');
+        $request->getBody()->seek(7);
+        $inner = $this->scripted([503, new NetworkException($request, 'timeout'), 200]);
+        self::assertSame(200, $this->retrying($inner)->sendRequest($request)->getStatusCode());
+        self::assertSame(['payload', 'payload', 'payload'], $inner->bodies);
+    }
+
+    public function testLostBodyStreamPreservesTheLastTransportOutcome(): void
+    {
+        foreach ([new Response(503), new NetworkException(new Request('PUT', '/upload'), 'closed')] as $outcome) {
+            $inner = $this->createMock(ClientInterface::class);
+            $inner->expects(self::once())->method('sendRequest')->willReturnCallback(static function (RequestInterface $request) use ($outcome): ResponseInterface {
+                $request->getBody()->close();
+                if ($outcome instanceof NetworkException) {
+                    throw $outcome;
+                }
+
+                return $outcome;
+            });
+            try {
+                $actual = $this->retrying($inner)->sendRequest(new Request('PUT', '/upload', [], 'data'));
+            } catch (NetworkException $e) {
+                $actual = $e;
+            }
+            self::assertSame($outcome, $actual);
+        }
+        self::assertSame([], $this->slept);
+    }
+
     public function testOnlyRequestsSafeToRepeatAreRetried(): void
     {
         $post = $this->scripted([503, 200]);
         self::assertSame(503, $this->retrying($post)->sendRequest(new Request('POST', 'https://api.test/orders', [], '{}'))->getStatusCode());
         self::assertSame(1, $post->calls(), 'POST is not idempotent');
+
+        foreach (['', '""'] as $empty) {
+            $inner = $this->scripted([503, 200]);
+            $response = $this->retrying($inner)->sendRequest(new Request('POST', 'https://api.test/orders', ['Idempotency-Key' => $empty]));
+            self::assertSame(503, $response->getStatusCode());
+            self::assertSame(1, $inner->calls());
+        }
 
         $keyed = $this->scripted([503, 200]);
         $request = new Request('POST', 'https://api.test/orders', ['Idempotency-Key' => 'k1'], '{"item":"book"}');

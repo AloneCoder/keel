@@ -140,6 +140,8 @@ public function list(#[FromQuery] PageRequest $page): Page
 | `Keel\Http\EventStream` | `text/event-stream`, формируется по ходу отправки, см. [Стриминг](#стриминг-и-server-sent-events) |
 | массив, `JsonSerializable`, объект | `application/json`, флаги `JSON_UNESCAPED_UNICODE`, `JSON_UNESCAPED_SLASHES`, `JSON_PRESERVE_ZERO_FRACTION` |
 
+<a id="стриминг-и-server-sent-events"></a>
+
 ## Стриминг и Server-Sent Events
 
 ```php

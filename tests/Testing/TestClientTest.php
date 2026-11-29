@@ -104,6 +104,34 @@ final class TestClientTest extends TestCase
         $client->get('/')->assertJson(['cookies' => [], 'ip' => '127.0.0.1', 'https' => null]);
     }
 
+    public function testJsonAssertionsDistinguishNullAndMissingKeys(): void
+    {
+        $response = new TestResponse(new \Nyholm\Psr7\Response(body: '{"data":[null]}'));
+        $response->assertJsonPath('data.0', null)->assertJsonMissing('data.1');
+        foreach ([fn() => $response->assertJsonMissing('data.0'), fn() => $response->assertJsonPath('data.1', null)] as $check) {
+            $failed = false;
+            try {
+                $check();
+            } catch (AssertionFailedError) {
+                $failed = true;
+            }
+            self::assertTrue($failed);
+        }
+    }
+
+    public function testHeaderOverridesAreCaseInsensitive(): void
+    {
+        $factory = new Psr17Factory();
+        $responder = new Responder($factory, $factory);
+        $client = new TestClient(new CallableHandler(static fn(ServerRequestInterface $request): ResponseInterface => $responder->json([
+            $request->getHeader('X-Test'),
+            $request->getHeader('Content-Type'),
+        ])))->withHeader('X-Test', 'default')->withHeader('x-test', 'override');
+        $client->json('POST', '/', [], ['X-TEST' => 'request', 'content-type' => 'application/problem+json'])
+            ->assertJsonPath('0', ['request'])->assertJsonPath('1', ['application/problem+json']);
+        $client->post('/', [], ['CONTENT-TYPE' => 'custom/form'])->assertJsonPath('0', ['override'])->assertJsonPath('1', ['custom/form']);
+    }
+
     public function testForAppUsesTheApplicationKernel(): void
     {
         $env = new Env(['APP_ENV' => 'dev', 'APP_DEBUG' => '1', 'KEEL_CACHE_DIR' => sys_get_temp_dir() . '/keel-tests/' . getmypid() . '/client-' . uniqid()]);

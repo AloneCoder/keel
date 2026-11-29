@@ -24,10 +24,7 @@ final class RateLimiter
      */
     public function hit(string $key, int $limit, int $window): RateLimitResult
     {
-        if ($limit < 1 || $window < 1) {
-            throw new \InvalidArgumentException(sprintf('Rate limit needs a limit and a window of at least 1, got limit %d and window %d', $limit, $window));
-        }
-
+        self::validate($limit, $window);
         $now = $this->clock?->now()->getTimestamp() ?? time();
         $start = intdiv($now, $window) * $window;
         $count = $this->storage->increment($key . ':' . $start, $window);
@@ -41,6 +38,7 @@ final class RateLimiter
      */
     public function exhausted(string $key, int $limit, int $window): ?RateLimitResult
     {
+        self::validate($limit, $window);
         if (!$this->storage instanceof ReadableCounters) {
             return null;
         }
@@ -50,6 +48,13 @@ final class RateLimiter
         return $this->storage->current($key . ':' . $start) >= $limit
             ? new RateLimitResult(false, $limit, 0, $start + $window - $now)
             : null;
+    }
+
+    private static function validate(int $limit, int $window): void
+    {
+        if ($limit < 1 || $window < 1) {
+            throw new \InvalidArgumentException(sprintf('Rate limit needs a limit and a window of at least 1, got limit %d and window %d', $limit, $window));
+        }
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keel\Tests\Http\Fixtures;
 
+use Keel\Cache\Attribute\OutputCache;
 use Keel\Http\Attribute\CacheControl;
 use Keel\Routing\Attribute\Get;
 use Keel\Routing\Attribute\Post;
@@ -41,6 +42,22 @@ final class CachedController
     public function plain(): array
     {
         return ['v' => 4];
+    }
+
+    #[Get('/uncached')]
+    #[OutputCache]
+    #[CacheControl(noStore: true)]
+    public function uncached(): string
+    {
+        return 'current';
+    }
+
+    #[Get('/combined')]
+    #[OutputCache]
+    #[CacheControl(maxAge: 45, public: true, etag: false)]
+    public function combined(ResponseFactoryInterface $responses): ResponseInterface
+    {
+        return $responses->createResponse()->withHeader('Last-Modified', 'Wed, 21 Oct 2015 07:28:00 GMT');
     }
 
     #[Get('/own')]

@@ -19,7 +19,7 @@ final readonly class Date implements Rule
             return null;
         }
 
-        $date = \DateTimeImmutable::createFromFormat('!' . $this->format, $value);
+        $date = str_contains($value, "\0") ? false : \DateTimeImmutable::createFromFormat('!' . $this->format, $value);
         $errors = \DateTimeImmutable::getLastErrors();
         $clean = $errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0);
         if ($date !== false && $clean && $date->format($this->format) === $value) {

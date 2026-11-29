@@ -49,10 +49,15 @@ final class TestResponse
      */
     public function jsonPath(string $path): mixed
     {
+        return $this->lookup($path, null);
+    }
+
+    private function lookup(string $path, mixed $missing): mixed
+    {
         $value = $this->json();
         foreach (explode('.', $path) as $segment) {
             if (!is_array($value) || !array_key_exists($segment, $value)) {
-                return null;
+                return $missing;
             }
             $value = $value[$segment];
         }
@@ -110,14 +115,15 @@ final class TestResponse
 
     public function assertJsonPath(string $path, mixed $expected): self
     {
-        Assert::assertSame($expected, $this->jsonPath($path), sprintf('JSON path "%s" differs. Body: %s', $path, $this->excerpt()));
+        Assert::assertSame($expected, $this->lookup($path, new \stdClass()), sprintf('JSON path "%s" differs. Body: %s', $path, $this->excerpt()));
 
         return $this;
     }
 
     public function assertJsonMissing(string $path): self
     {
-        Assert::assertNull($this->jsonPath($path), sprintf('JSON path "%s" should be absent', $path));
+        $missing = new \stdClass();
+        Assert::assertSame($missing, $this->lookup($path, $missing), sprintf('JSON path "%s" should be absent', $path));
 
         return $this;
     }

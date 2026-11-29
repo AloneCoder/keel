@@ -14,6 +14,7 @@ use Keel\Cache\FileCache;
 use Keel\Cache\InvalidKeyException;
 use Keel\Container\Container;
 use Keel\Container\Definitions;
+use Keel\Tests\Cache\Fixtures\PausingCacheValue;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -99,6 +100,24 @@ final class CacheTest extends TestCase
         self::assertSame('v', $array->get('soon'), 'default TTL of one second still valid');
     }
 
+    public function testExpiredReadKeepsAConcurrentRefresh(): void
+    {
+        $directory = sys_get_temp_dir() . '/keel-tests/' . getmypid() . '/cache-' . uniqid();
+        mkdir($directory, 0o700, true);
+        $cache = new FileCache($directory, gcDivisor: 0);
+        $file = $directory . '/' . hash('xxh128', 'rate') . '.cache';
+        file_put_contents($file, serialize([new PausingCacheValue(), time() - 1]));
+
+        $reader = new \Fiber(static fn(): mixed => $cache->get('rate'));
+        $reader->start();
+        self::assertTrue($reader->isSuspended());
+        self::assertTrue($cache->set('rate', 'refreshed', 60));
+        $reader->resume();
+
+        self::assertNull($reader->getReturn());
+        self::assertSame('refreshed', $cache->get('rate'));
+    }
+
     public function testFileCacheRefusesDirectoriesOthersCanWriteTo(): void
     {
         $base = sys_get_temp_dir() . '/keel-tests/' . getmypid() . '/cache-' . uniqid();
@@ -118,7 +137,7 @@ final class CacheTest extends TestCase
             new FileCache($open)->set('k', 'v');
             self::fail('a world-writable directory is refused');
         } catch (\RuntimeException $e) {
-            self::assertStringContainsString('writable by everyone', $e->getMessage());
+            self::assertStringContainsString('world-writable', $e->getMessage());
         }
         $planted = new FileCache($open);
         file_put_contents($open . '/' . hash('xxh128', 'k') . '.cache', serialize(['planted', null]));
@@ -126,7 +145,7 @@ final class CacheTest extends TestCase
             $planted->get('k');
             self::fail('reads from a world-writable directory are refused too');
         } catch (\RuntimeException $e) {
-            self::assertStringContainsString('writable by everyone', $e->getMessage());
+            self::assertStringContainsString('world-writable', $e->getMessage());
         }
 
         symlink($base . '/fresh', $base . '/link');
@@ -155,6 +174,18 @@ final class CacheTest extends TestCase
 
         self::assertTrue($cache->clear());
         self::assertSame([], glob($directory . '/*') ?: []);
+    }
+
+    public function testClearUsesTheLiteralCacheDirectory(): void
+    {
+        $directory = sys_get_temp_dir() . '/keel-tests/' . getmypid() . '/cache-' . uniqid();
+        $cache = new FileCache($directory . '/data[1]', gcDivisor: 0);
+        $neighbor = new FileCache($directory . '/data1', gcDivisor: 0);
+        $cache->set('one', 'ours');
+        $neighbor->set('one', 'theirs');
+        self::assertTrue($cache->clear());
+        self::assertFalse($cache->has('one'));
+        self::assertSame('theirs', $neighbor->get('one'));
     }
 
     public function testProviderPicksTheDriver(): void

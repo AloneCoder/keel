@@ -117,6 +117,46 @@ final class DiscoveryTest extends TestCase
         self::assertSame([[ChildGreeter::class, 'onGreeted', Greeted::class, 0]], $discoverer->get(ListenerDiscovery::class)->listeners());
     }
 
+    public function testClassUsingATraitWithAnAttributedMethodIsDiscovered(): void
+    {
+        $discoverer = new Discoverer([__DIR__ . '/Fixtures/Traits'])->add(new RouteDiscovery());
+        $discoverer->run();
+        self::assertSame([Fixtures\Traits\TraitController::class], $discoverer->get(RouteDiscovery::class)->controllers());
+    }
+
+    public function testRescanningTheSameDiscovererDoesNotDuplicateResults(): void
+    {
+        $discoverer = self::discoverer(null);
+        $discoverer->run();
+        $listeners = $discoverer->get(ListenerDiscovery::class)->listeners();
+        $discoverer->run();
+        self::assertSame($listeners, $discoverer->get(ListenerDiscovery::class)->listeners());
+    }
+
+    public function testARescanPreservesListenersRegisteredBeforeTheFirstRun(): void
+    {
+        $listeners = new ListenerDiscovery();
+        $discoverer = new Discoverer([])->add($listeners);
+        $initial = [[GreetingLog::class, 'onGreeted', Greeted::class, 0]];
+        $listeners->restore($initial);
+        $discoverer->run();
+        $discoverer->run();
+        self::assertSame($initial, $listeners->listeners());
+    }
+
+    public function testRenameWithTheSameFileCountAndTimestampInvalidatesDiscovery(): void
+    {
+        $dir = sys_get_temp_dir() . '/keel-tests/' . getmypid() . '/rename-' . uniqid();
+        mkdir($dir, 0o775, true);
+        file_put_contents($dir . '/A.php', '<?php class A {}');
+        $cache = $dir . '.php';
+        $discoverer = new Discoverer([$dir], $cache)->add(new RouteDiscovery());
+        self::assertFalse($discoverer->run());
+        self::assertTrue($discoverer->run());
+        rename($dir . '/A.php', $dir . '/B.php');
+        self::assertFalse($discoverer->run());
+    }
+
     public function testClassThatCannotBeLoadedIsSkipped(): void
     {
         $discoverer = new Discoverer([__DIR__ . '/Fixtures/Unloadable'])->add(new RouteDiscovery());
@@ -144,7 +184,7 @@ final class DiscoveryTest extends TestCase
         $scanner = new ClassScanner();
         $scan = $scanner->scan([self::SRC, '/nonexistent']);
 
-        self::assertSame(['files' => $scan['files'], 'mtime' => $scan['mtime']], $scanner->stat([self::SRC, '/nonexistent']));
+        self::assertSame(['files' => $scan['files'], 'mtime' => $scan['mtime'], 'fingerprint' => $scan['fingerprint']], $scanner->stat([self::SRC, '/nonexistent']));
     }
 
     public function testUnknownDiscoveryIsReported(): void

@@ -178,7 +178,7 @@ final class I18nTest extends TestCase
         $run($all, new ServerRequest('GET', '/about')->withAttribute(Session::class, new Session('x', ['locale' => 'ru'])));
         $run($all, new ServerRequest('GET', '/about')->withCookieParams(['lang' => 'pt-BR']));
         $negotiated = $run($all, new ServerRequest('GET', '/about', ['Accept-Language' => 'de, ru;q=0.8, pt;q=0.9']));
-        self::assertSame('Accept-Language', $negotiated->getHeaderLine('Vary'));
+        self::assertSame(['Cookie', 'Accept-Language'], $negotiated->getHeader('Vary'));
         $run($all, new ServerRequest('GET', '/de/about?lang=xx', ['Accept-Language' => 'de']));
         self::assertSame(['ru/ru', 'pt-BR/pt-BR', 'ru/ru', 'pt-BR/pt-BR', 'pt-BR/pt-BR', 'en/en'], $seen);
 
@@ -191,6 +191,34 @@ final class I18nTest extends TestCase
 
         $kept = new LocaleMiddleware(self::config())->process(new ServerRequest('GET', '/'), new CallableHandler(static fn(): ResponseInterface => new Psr17Factory()->createResponse()->withHeader('Content-Language', 'xx')));
         self::assertSame('xx', $kept->getHeaderLine('Content-Language'), 'a handler-set header is kept');
+        self::assertSame('Accept-Language', $kept->getHeaderLine('Vary'), 'a request without preferences still varies');
+    }
+
+    public function testLanguageWildcardRespectsExplicitWeightsAndExclusions(): void
+    {
+        $middleware = new LocaleMiddleware(self::config(locales: ['en-US', 'en-GB', 'ru'], defaultLocale: 'en-GB'));
+        self::assertSame('en-GB', $middleware->negotiate('*'));
+        self::assertSame('ru', $middleware->negotiate('en;q=0, *;q=0.5'));
+        self::assertSame('en-GB', $middleware->negotiate('en;q=0, en-GB;q=0.7, *;q=0.5'));
+        self::assertSame('ru', $middleware->negotiate('en;q=0.2, *;q=0.5'));
+        self::assertSame('ru', $middleware->negotiate('en;q=2, ru;q=0.5'));
+        self::assertNull($middleware->negotiate('*;q=0'));
+    }
+
+    public function testExistingVaryHeadersArePreserved(): void
+    {
+        $middleware = new LocaleMiddleware(self::config(cookie: 'lang'));
+        foreach (['*' => '*', 'Origin, COOKIE' => 'Origin, COOKIE, Accept-Language'] as $existing => $expected) {
+            $handler = new CallableHandler(static fn(): ResponseInterface => new Psr17Factory()->createResponse()->withHeader('Vary', $existing));
+            self::assertSame($expected, $middleware->process(new ServerRequest('GET', '/'), $handler)->getHeaderLine('Vary'));
+        }
+    }
+
+    public function testFallbackUsesTheCanonicalDirectoryAndItsPluralRules(): void
+    {
+        $translator = new ArrayTranslator(self::config(defaultLocale: 'en', fallbackLocale: 'RU'));
+        self::assertSame('22 товара', $translator->trans('cart.items', ['count' => 22], locale: 'pt-BR'));
+        self::assertTrue($translator->has('cart.items', locale: 'pt-BR'));
     }
 
     public function testProviderRegistersTheTranslator(): void

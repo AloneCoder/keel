@@ -43,9 +43,14 @@ final readonly class File implements Rule
             return 'upload failed';
         }
 
-        $size = $value->getSize();
-        if ($this->maxBytes !== null && $size !== null && $size > $this->maxBytes) {
-            return sprintf('must be at most %s', self::format($this->maxBytes));
+        if ($this->maxBytes !== null) {
+            $size = $value->getSize() ?? $value->getStream()->getSize();
+            if ($size === null) {
+                return 'cannot determine the upload size';
+            }
+            if ($size > $this->maxBytes) {
+                return sprintf('must be at most %s', self::format($this->maxBytes));
+            }
         }
         if ($this->extensions !== []) {
             $extension = strtolower(pathinfo((string) $value->getClientFilename(), \PATHINFO_EXTENSION));
@@ -70,12 +75,15 @@ final readonly class File implements Rule
     {
         try {
             $stream = $file->getStream();
-            if ($stream->isSeekable()) {
-                $stream->rewind();
+            if (!$stream->isSeekable()) {
+                return null;
             }
-            $head = $stream->read(8192);
-            if ($stream->isSeekable()) {
+            $position = $stream->tell();
+            try {
                 $stream->rewind();
+                $head = $stream->read(8192);
+            } finally {
+                $stream->seek($position);
             }
         } catch (\Throwable) {
             return null;
@@ -88,6 +96,10 @@ final readonly class File implements Rule
     public static function bytes(int|string $size): int
     {
         if (is_int($size)) {
+            if ($size < 0) {
+                throw new \InvalidArgumentException('The maximum file size must not be negative');
+            }
+
             return $size;
         }
         if (preg_match('/^(\d+)\s*([KMG])?B?$/i', trim($size), $m) !== 1) {
@@ -95,9 +107,15 @@ final readonly class File implements Rule
         }
         $unit = strtoupper($m[2] ?? '');
 
-        return (int) $m[1] * match ($unit) {
+        $multiplier = match ($unit) {
             'K' => 1024, 'M' => 1024 ** 2, 'G' => 1024 ** 3, default => 1,
         };
+        $amount = filter_var(ltrim($m[1], '0') ?: '0', \FILTER_VALIDATE_INT);
+        if ($amount === false || $amount > intdiv(\PHP_INT_MAX, $multiplier)) {
+            throw new \InvalidArgumentException('The maximum file size exceeds the integer range');
+        }
+
+        return $amount * $multiplier;
     }
 
     private static function format(int $bytes): string

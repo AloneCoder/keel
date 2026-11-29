@@ -145,8 +145,25 @@ final class CacheSecurityTest extends TestCase
         file_put_contents($open . '/sess_' . $id . '.json', json_encode(['exp' => time() + 60, 'data' => ['roles' => ['admin']]]));
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('writable by everyone or owned by someone else');
+        $this->expectExceptionMessage('world-writable');
         new FileStorage($open)->read($id);
+    }
+
+    public function testGroupWritableStateDirectoryIsRefusedEvenForItsOwner(): void
+    {
+        $directory = sys_get_temp_dir() . '/keel-tests/' . getmypid() . '/group-state-' . bin2hex(random_bytes(4));
+        mkdir($directory, 0o700, true);
+        chmod($directory, 0o770);
+        try {
+            if ((fileperms($directory) & 0o020) === 0) {
+                self::markTestSkipped('filesystem does not keep group write permissions');
+            }
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('group-writable');
+            \Keel\Storage\PrivateDirectory::assert($directory, 'State directory');
+        } finally {
+            rmdir($directory);
+        }
     }
 
     public function testCacheAndSessionDirectoriesOwnedByAnotherUserAreRefused(): void

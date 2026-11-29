@@ -63,7 +63,7 @@ final class MetricsTest extends TestCase
     public function testHistogramBucketsAreRenderedInOrderWithZerosAndDistinctBounds(): void
     {
         $registry = new Registry(new InMemoryStorage());
-        $registry->histogram('h', 'x', ['m'], [0.1, 0.5, 1.0]);
+        $registry->histogram('h', 'x', ['m'], [0.1, 0.5, 1.0, 0.1]);
         $registry->observe('h', ['GET'], 0.7);
         $registry->observe('h', ['GET'], 0.05);
         $registry->observe('h', ['POST'], 5.0);
@@ -167,7 +167,9 @@ final class MetricsTest extends TestCase
         $storage = new InMemoryStorage();
         $definitions = new Definitions();
         $definitions->instance(MetricsStorage::class, $storage);
-        $definitions->set(Registry::class)->argument('storage', new \Keel\Container\Ref(MetricsStorage::class));
+        $registry = new Registry($storage);
+        $registry->counter(MetricsMiddleware::REQUESTS, 'Handled requests', ['method', 'route', 'status']);
+        $definitions->instance(Registry::class, $registry);
         $definitions->instance(MetricsConfig::class, new MetricsConfig('/stats', [0.5]));
         $client = TestClient::forKernel(Kernel::build($definitions, [StatusController::class], [MetricsMiddleware::class]));
 

@@ -9,6 +9,11 @@ use Keel\Auth\AuthGuard;
 use Keel\Auth\PolicyGuard;
 use Keel\Auth\SignedUrlGuard;
 use Keel\Cache\Attribute\OutputCache;
+use Keel\Http\CallableHandler;
+use Keel\Http\Middleware\HttpCacheContext;
+use Keel\Http\Middleware\HttpCacheMiddleware;
+use Keel\I18n\Locale;
+use Keel\RateLimit\RateLimitGuard;
 use Keel\Routing\Route;
 use Keel\Routing\RouteMatch;
 use Keel\Session\Session;
@@ -34,7 +39,7 @@ use Psr\Http\Server\RequestHandlerInterface;
 final class OutputCacheMiddleware implements MiddlewareInterface
 {
     /** Route middleware that must run before a stored copy is served. */
-    private const array GUARDS = [AuthGuard::class, PolicyGuard::class, SignedUrlGuard::class];
+    private const array GUARDS = [AuthGuard::class, PolicyGuard::class, SignedUrlGuard::class, RateLimitGuard::class];
 
     public function __construct(
         private readonly OutputCacheStore $store,
@@ -61,7 +66,14 @@ final class OutputCacheMiddleware implements MiddlewareInterface
             return $handler->handle($request);
         }
 
-        $key = self::key($request, $option, $byPrincipal ? $principal : null);
+        $context = $request->getAttribute(HttpCacheContext::class);
+        $routePolicy = HttpCacheContext::routePolicy($match);
+        if ($context instanceof HttpCacheContext && $routePolicy !== null) {
+            // A hit returns before a later #[CacheControl] middleware can tell the outer middleware.
+            $context->policy = $routePolicy;
+        }
+        $policy = $context instanceof HttpCacheContext ? $context->policy : $routePolicy;
+        $key = self::key($request, $option, $byPrincipal ? $principal : null, $policy?->toArray());
         $header = $this->store->config()->header;
         $entry = $this->store->fetch($key);
         if ($entry !== null) {
@@ -71,6 +83,11 @@ final class OutputCacheMiddleware implements MiddlewareInterface
             }
             $response = $response->withHeader('Age', (string) max(0, time() - $entry['created']));
 
+            if ($routePolicy !== null && !$context instanceof HttpCacheContext) {
+                // This hit skips the route's HTTP cache middleware. Evaluate its validators on the copy.
+                $response = new HttpCacheMiddleware($this->streams, $routePolicy)->process($request, new CallableHandler(static fn(): ResponseInterface => $response));
+            }
+
             return $header === null ? $response : $response->withHeader($header, 'HIT');
         }
 
@@ -78,7 +95,7 @@ final class OutputCacheMiddleware implements MiddlewareInterface
         // A handler that wrote to the session (a CSRF token, a flash message) rendered something
         // of that visitor's: SessionMiddleware adds the cookie only after this middleware.
         $session = $request->getAttribute(Session::class);
-        $body = $session instanceof Session && $session->isChanged() ? null : $this->storable($response);
+        $body = $session instanceof Session && $session->isChanged() ? null : $this->storable($response, $option, $policy?->directive());
         if ($body !== null) {
             $headers = [];
             foreach ($response->getHeaders() as $name => $values) {
@@ -112,8 +129,9 @@ final class OutputCacheMiddleware implements MiddlewareInterface
 
     /**
      * @param array<mixed> $option
+     * @param array<string, bool|int|null>|null $policy
      */
-    private static function key(ServerRequestInterface $request, array $option, ?string $principal): string
+    private static function key(ServerRequestInterface $request, array $option, ?string $principal, ?array $policy): string
     {
         $query = $request->getQueryParams();
         $vary = $option['varyByQuery'] ?? true;
@@ -127,14 +145,15 @@ final class OutputCacheMiddleware implements MiddlewareInterface
         $headers = [];
         foreach (is_array($option['varyByHeaders'] ?? null) ? $option['varyByHeaders'] : [] as $name) {
             if (is_string($name)) {
-                $headers[$name] = $request->getHeaderLine($name);
+                $headers[$name] = $request->getHeader($name);
             }
         }
 
         // Scheme and port too: a response rendered for http:// or :8080 carries those in its links.
         $uri = $request->getUri();
+        $locale = $request->getAttribute(Locale::class);
 
-        return json_encode([
+        return serialize([
             $request->getMethod(),
             $uri->getScheme(),
             $uri->getHost(),
@@ -143,7 +162,9 @@ final class OutputCacheMiddleware implements MiddlewareInterface
             $query,
             $headers,
             $principal,
-        ], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_INVALID_UTF8_SUBSTITUTE);
+            $policy,
+            $locale instanceof Locale ? $locale->value : null,
+        ]);
     }
 
     /**
@@ -170,15 +191,24 @@ final class OutputCacheMiddleware implements MiddlewareInterface
 
     /**
      * The body to store, or null when the response must not be stored.
+     *
+     * @param array<mixed> $option
      */
-    private function storable(ResponseInterface $response): ?string
+    private function storable(ResponseInterface $response, array $option, ?string $defaultDirective): ?string
     {
         if ($response->getStatusCode() !== 200 || $response->hasHeader('Set-Cookie')) {
             return null;
         }
-        $cacheControl = strtolower($response->getHeaderLine('Cache-Control'));
-        if (preg_match('/(?:^|[\s,])(?:no-store|private)(?:$|[\s,=])/', $cacheControl) === 1) {
+        $cacheControl = strtolower($response->hasHeader('Cache-Control') ? $response->getHeaderLine('Cache-Control') : $defaultDirective ?? '');
+        if (preg_match('/(?:^|[\s,])(?:no-cache|no-store|private)(?:$|[\s,=])/', $cacheControl) === 1) {
             return null;
+        }
+        $varyBy = $option['varyByHeaders'] ?? [];
+        foreach (explode(',', strtolower($response->getHeaderLine('Vary'))) as $field) {
+            $field = trim($field);
+            if ($field === '*' || ($field !== '' && (!is_array($varyBy) || !in_array($field, $varyBy, true)))) {
+                return null;
+            }
         }
         $stream = $response->getBody();
         if (!$stream->isSeekable() || !$stream->isReadable()) {
@@ -189,9 +219,20 @@ final class OutputCacheMiddleware implements MiddlewareInterface
             return null;
         }
         $stream->rewind();
-        $body = $stream->getContents();
-        $stream->rewind();
+        try {
+            $body = '';
+            $limit = $this->store->config()->maxBodyBytes;
+            while (!$stream->eof() && strlen($body) <= $limit) {
+                $chunk = $stream->read(min(65536, $limit - strlen($body)) + 1);
+                if ($chunk === '') {
+                    break;
+                }
+                $body .= $chunk;
+            }
 
-        return strlen($body) > $this->store->config()->maxBodyBytes ? null : $body;
+            return strlen($body) <= $limit && $stream->eof() ? $body : null;
+        } finally {
+            $stream->rewind();
+        }
     }
 }

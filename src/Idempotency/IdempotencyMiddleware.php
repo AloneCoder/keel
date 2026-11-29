@@ -16,10 +16,8 @@ use Keel\Routing\RouteMatch;
 use Keel\Routing\Router;
 use Keel\Session\Session;
 use Nyholm\Psr7\Factory\Psr17Factory;
-use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Message\UploadedFileInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -62,7 +60,7 @@ final class IdempotencyMiddleware implements MiddlewareInterface
 
     private readonly CounterStorage $locks;
 
-    private readonly ResponseFactoryInterface&StreamFactoryInterface $factory;
+    private readonly Psr17Factory $factory;
 
     public function __construct(
         private readonly CacheInterface $cache,
@@ -112,15 +110,14 @@ final class IdempotencyMiddleware implements MiddlewareInterface
         }
         [$request, $body] = $this->readBody($request);
         $id = $settings->prefix . hash('xxh128', self::scope($request) . "\0" . $key);
-        $fingerprint = hash('sha256', $method . ' ' . $request->getUri()->getPath() . '?' . $request->getUri()->getQuery() . "\n" . $body . ($body === '' ? self::form($request) : ''));
+        if ($body === '') {
+            [$request, $body] = $this->form($request);
+        }
+        $fingerprint = hash('sha256', $method . ' ' . $request->getUri()->getPath() . '?' . $request->getUri()->getQuery() . "\n" . $body);
 
-        $stored = $this->cache->get($id);
-        if (is_array($stored) && is_string($stored['fingerprint'] ?? null)) {
-            if (!hash_equals($stored['fingerprint'], $fingerprint)) {
-                throw new UnprocessableContentException(sprintf('This %s was already used for a different request', $settings->header));
-            }
-
-            return $this->replay($stored);
+        $stored = $this->stored($id, $fingerprint, $settings->header);
+        if ($stored !== null) {
+            return $stored;
         }
 
         // A released key starts a new epoch, so a retry after a failure takes a fresh lock.
@@ -130,6 +127,11 @@ final class IdempotencyMiddleware implements MiddlewareInterface
             throw new ConflictException(sprintf('A request with this %s is still being processed', $settings->header), ['Retry-After' => '1']);
         }
 
+        // Another worker may have completed this key between the first lookup and acquiring the lock.
+        $stored = $this->stored($id, $fingerprint, $settings->header);
+        if ($stored !== null) {
+            return $stored;
+        }
         try {
             $response = $handler->handle($request->withAttribute(self::HANDLED, true));
         } catch (\Throwable $exception) {
@@ -139,10 +141,11 @@ final class IdempotencyMiddleware implements MiddlewareInterface
         }
 
         $record = self::record($response, $fingerprint);
-        if ($record === null) {
-            $this->cache->set($id . '.epoch', $epoch + 1, $settings->lockTtl);
-        } else {
+        if ($record !== null) {
             $this->cache->set($id, $record, $settings->ttl);
+        }
+        if ($record === null || $settings->ttl < $settings->lockTtl) {
+            $this->cache->set($id . '.epoch', $epoch + 1, $settings->lockTtl);
         }
 
         return $response;
@@ -185,13 +188,21 @@ final class IdempotencyMiddleware implements MiddlewareInterface
     /**
      * What a multipart body holds: PHP parses it into $_POST and $_FILES and leaves php://input
      * empty, so the raw body says nothing about it. Empty when there is no form.
+     *
+     * @return array{ServerRequestInterface, string}
      */
-    private static function form(ServerRequestInterface $request): string
+    private function form(ServerRequestInterface $request): array
     {
         $fields = $request->getParsedBody();
-        $files = self::files($request->getUploadedFiles());
+        $uploads = $request->getUploadedFiles();
+        $files = $this->files($uploads);
+        if ($uploads !== []) {
+            $request = $request->withUploadedFiles($uploads);
+        }
 
-        return !is_array($fields) || $fields === [] ? ($files === [] ? '' : serialize($files)) : serialize([$fields, $files]);
+        $body = $fields === null || $fields === [] ? ($files === [] ? '' : serialize($files)) : serialize([$fields, $files]);
+
+        return [$request, $body];
     }
 
     /**
@@ -201,33 +212,41 @@ final class IdempotencyMiddleware implements MiddlewareInterface
      *
      * @return list<array{string, string|null, int|null, string|null}>
      */
-    private static function files(array $uploads, string $parent = ''): array
+    private function files(array &$uploads, string $parent = ''): array
     {
         $files = [];
-        foreach ($uploads as $name => $upload) {
+        foreach ($uploads as $name => &$upload) {
             $field = $parent === '' ? (string) $name : $parent . '[' . $name . ']';
             if (is_array($upload)) {
-                array_push($files, ...self::files($upload, $field));
+                array_push($files, ...$this->files($upload, $field));
             } elseif ($upload instanceof UploadedFileInterface) {
-                $files[] = [$field, $upload->getClientFilename(), $upload->getSize(), $upload->getError() === \UPLOAD_ERR_OK ? self::digest($upload) : null];
+                $files[] = [$field, $upload->getClientFilename(), $upload->getSize(), $upload->getError() === \UPLOAD_ERR_OK ? $this->digest($upload) : null];
             }
         }
 
         return $files;
     }
 
-    private static function digest(UploadedFileInterface $file): string
+    private function digest(UploadedFileInterface &$file): string
     {
         $stream = $file->getStream();
+        $copy = null;
         if ($stream->isSeekable()) {
             $stream->rewind();
+        } else {
+            $copy = $this->factory->createStreamFromFile('php://temp', 'w+b');
         }
         $context = hash_init('sha256');
         while (!$stream->eof()) {
-            hash_update($context, $stream->read(65_536));
+            $chunk = $stream->read(65_536);
+            hash_update($context, $chunk);
+            $copy?->write($chunk);
         }
-        if ($stream->isSeekable()) {
+        if ($copy === null) {
             $stream->rewind();
+        } else {
+            $copy->rewind();
+            $file = $this->factory->createUploadedFile($copy, $file->getSize(), $file->getError(), $file->getClientFilename(), $file->getClientMediaType());
         }
 
         return hash_final($context);
@@ -275,6 +294,19 @@ final class IdempotencyMiddleware implements MiddlewareInterface
         }
 
         return ['fingerprint' => $fingerprint, 'status' => $status, 'reason' => $response->getReasonPhrase(), 'headers' => $headers, 'body' => $body];
+    }
+
+    private function stored(string $id, string $fingerprint, string $header): ?ResponseInterface
+    {
+        $stored = $this->cache->get($id);
+        if (!is_array($stored) || !is_string($stored['fingerprint'] ?? null)) {
+            return null;
+        }
+        if (!hash_equals($stored['fingerprint'], $fingerprint)) {
+            throw new UnprocessableContentException(sprintf('This %s was already used for a different request', $header));
+        }
+
+        return $this->replay($stored);
     }
 
     /**

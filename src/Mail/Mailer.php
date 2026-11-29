@@ -52,7 +52,9 @@ final class Mailer
         if ($this->deferred === null) {
             throw new \LogicException('Mailer::defer() needs DeferredTasks: it is available when the Mailer comes from the container of a running kernel');
         }
-        $prepared = $this->prepare($message);
+        $prepared = $this->prepare(clone $message);
+        $prepared->ensureValidity();
+        $envelope = $envelope === null ? Envelope::create($prepared) : clone $envelope;
         $this->deferred->defer(fn() => $this->mailer->send($prepared, $envelope));
     }
 

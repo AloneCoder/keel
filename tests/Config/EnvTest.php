@@ -73,7 +73,7 @@ final class EnvTest extends TestCase
         unset($_ENV['KEEL_TEST_VALUE'], $_SERVER['KEEL_TEST_ARRAY']);
     }
 
-    public function testGlobalsSkipRequestVariablesUnlessTheEnvironmentHasThem(): void
+    public function testRequestVariablesCannotOverrideTheEnvironment(): void
     {
         $_SERVER['HTTP_X_KEEL'] = 'header';
         $_SERVER['REQUEST_URI'] = '/x';
@@ -92,7 +92,7 @@ final class EnvTest extends TestCase
         self::assertFalse($env->has('REQUEST_URI'));
         self::assertFalse($env->has('REDIRECT_STATUS'));
         self::assertSame('plain', $env->get('KEEL_PLAIN'), 'other $_SERVER keys are kept');
-        self::assertSame('server', $env->get('HTTP_FROM_ENV'), 'a request-looking key present in $_ENV is kept, $_SERVER still wins');
+        self::assertSame('env', $env->get('HTTP_FROM_ENV'), 'request headers cannot replace an environment setting');
     }
 
     public function testAppConfigFromEnv(): void

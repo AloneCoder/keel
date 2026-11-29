@@ -186,7 +186,7 @@ final class ArgumentResolver
         /** @var array<string, mixed> $query */
         $query = $request->getQueryParams();
 
-        if ($class !== null && class_exists($class)) {
+        if ($class !== null && class_exists($class) && !enum_exists($class)) {
             return $this->hydrator()->hydrate($class, $query);
         }
 

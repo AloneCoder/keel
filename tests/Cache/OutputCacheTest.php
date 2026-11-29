@@ -15,6 +15,8 @@ use Keel\Cache\OutputCacheConfig;
 use Keel\Cache\OutputCacheMiddleware;
 use Keel\Cache\OutputCacheStore;
 use Keel\Container\Definitions;
+use Keel\I18n\I18nConfig;
+use Keel\I18n\LocaleMiddleware;
 use Keel\Kernel\Kernel;
 use Keel\Testing\TestClient;
 use Keel\Tests\Cache\Fixtures\CatalogController;
@@ -78,6 +80,42 @@ final class OutputCacheTest extends TestCase
         $this->client->get('/products/7')->assertJson(['run' => 4]);
         $this->client->get('/products/8')->assertJson(['run' => 5]);
         $this->store->invalidateTags();
+    }
+
+    public function testNumericTagCanBeReadAndInvalidated(): void
+    {
+        $this->store->store('page', 200, [], 'content', ['7'], 60);
+        self::assertSame('content', $this->store->fetch('page')['body'] ?? null);
+        $this->store->invalidateTags('7');
+        self::assertNull($this->store->fetch('page'));
+    }
+
+    public function testOnlyStoresResponsesWhoseVaryFieldsAreInTheKey(): void
+    {
+        foreach (['Accept', '*'] as $header) {
+            $this->client->get('/variant/' . $header)->assertHeader('X-Cache', 'MISS');
+            $this->client->get('/variant/' . $header)->assertHeader('X-Cache', 'MISS');
+        }
+        $this->client->get('/variant/Accept-Language')->assertHeader('X-Cache', 'MISS');
+        $this->client->get('/variant/Accept-Language')->assertHeader('X-Cache', 'HIT');
+    }
+
+    public function testLocalizedResponsesAreCachedPerResolvedLocale(): void
+    {
+        $definitions = new Definitions();
+        $definitions->instance(CacheInterface::class, $this->cache);
+        $definitions->instance(I18nConfig::class, new I18nConfig(__DIR__, ['en', 'fr']));
+        $client = TestClient::forKernel(Kernel::build($definitions, [CatalogController::class], [LocaleMiddleware::class]));
+
+        self::assertSame('en', $client->get('/localized')->body());
+        self::assertSame('fr', $client->get('/localized', ['Accept-Language' => 'fr'])->body());
+        $client->get('/localized')->assertHeader('X-Cache', 'HIT');
+    }
+
+    public function testCacheHitCannotSkipTheRouteRateLimit(): void
+    {
+        $this->client->get('/limited')->assertOk();
+        $this->client->get('/limited')->assertStatus(429);
     }
 
     public function testEvictedTagVersionMakesEntriesStale(): void

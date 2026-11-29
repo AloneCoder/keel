@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Keel\Http\Middleware;
 
-use Keel\Http\Attribute\CacheControl;
 use Keel\Routing\RouteMatch;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -19,7 +18,7 @@ use Psr\Http\Server\RequestHandlerInterface;
  * an empty 304. The handler still runs; what is saved is the transfer, not the work.
  *
  * As global middleware it applies HttpCacheConfig; added by #[CacheControl] it reads that
- * route's settings. Both at once are harmless: the second pass finds the headers in place.
+ * route's settings. When both apply, the outer middleware uses the route's policy.
  */
 final class HttpCacheMiddleware implements MiddlewareInterface
 {
@@ -32,12 +31,23 @@ final class HttpCacheMiddleware implements MiddlewareInterface
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $response = $handler->handle($request);
-        if (!in_array($request->getMethod(), ['GET', 'HEAD'], true) || $response->getStatusCode() !== 200) {
+        if (!in_array($request->getMethod(), ['GET', 'HEAD'], true)) {
+            return $handler->handle($request);
+        }
+        $policy = HttpCacheContext::routePolicy(RouteMatch::of($request)) ?? $this->config;
+        $context = $request->getAttribute(HttpCacheContext::class);
+        if ($context instanceof HttpCacheContext) {
+            $context->policy = $policy;
+
+            return $handler->handle($request);
+        }
+        $context = new HttpCacheContext($policy);
+        $response = $handler->handle($request->withAttribute(HttpCacheContext::class, $context));
+        if ($response->getStatusCode() !== 200) {
             return $response;
         }
 
-        $policy = $this->policyFor($request);
+        $policy = $context->policy;
         $directive = $policy->directive();
         if ($directive !== null && !$response->hasHeader('Cache-Control')) {
             $response = $response->withHeader('Cache-Control', $directive);
@@ -54,14 +64,6 @@ final class HttpCacheMiddleware implements MiddlewareInterface
         }
 
         return self::isFresh($request, $response) ? $this->notModified($response) : $response;
-    }
-
-    private function policyFor(ServerRequestInterface $request): HttpCacheConfig
-    {
-        $match = $request->getAttribute(RouteMatch::class);
-        $option = $match instanceof RouteMatch ? $match->route->option(CacheControl::KEY) : null;
-
-        return is_array($option) ? HttpCacheConfig::fromArray($option) : $this->config;
     }
 
     /**
@@ -87,7 +89,7 @@ final class HttpCacheMiddleware implements MiddlewareInterface
         if ($ifNoneMatch !== '') {
             $etag = $response->getHeaderLine('ETag');
 
-            return $etag !== '' && self::etagMatches($ifNoneMatch, $etag);
+            return trim($ifNoneMatch) === '*' || ($etag !== '' && self::etagMatches($ifNoneMatch, $etag));
         }
 
         $since = $request->getHeaderLine('If-Modified-Since');
@@ -102,26 +104,13 @@ final class HttpCacheMiddleware implements MiddlewareInterface
     }
 
     /**
-     * Weak comparison (RFC 9110 §8.8.3.2): "W/" prefixes are ignored, "*" matches any ETag.
+     * An opaque tag can contain commas. Read complete quoted tags and ignore the weak prefix.
      */
     private static function etagMatches(string $header, string $etag): bool
     {
-        if (trim($header) === '*') {
-            return true;
-        }
-        $wanted = self::opaque($etag);
-        foreach (explode(',', $header) as $candidate) {
-            if (self::opaque(trim($candidate)) === $wanted) {
-                return true;
-            }
-        }
+        preg_match_all('/(?:^|,)[ \t]*(?:W\/)?("[^"]*")[ \t]*(?=,|$)/D', $header, $tags);
 
-        return false;
-    }
-
-    private static function opaque(string $etag): string
-    {
-        return str_starts_with($etag, 'W/') ? substr($etag, 2) : $etag;
+        return in_array(str_starts_with($etag, 'W/') ? substr($etag, 2) : $etag, $tags[1], true);
     }
 
     /**

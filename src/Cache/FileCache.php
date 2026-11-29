@@ -5,15 +5,15 @@ declare(strict_types=1);
 namespace Keel\Cache;
 
 use Keel\Storage\PrivateDirectory;
+use Keel\Storage\StateFile;
 
 /**
  * One serialized file per entry under a directory, written atomically; shared by every worker
  * on the host. Expired files are removed when read and by a probabilistic sweep on write.
  *
  * Entries are unserialized with every class allowed, so the directory must be private to the
- * user running the application: a directory that is a symlink, writable by others, owned by
- * another user (root only when not group-writable) or inside a world-writable directory without the
- * sticky bit is refused with a RuntimeException, on every access, as it can be swapped while a worker runs.
+ * user running the application. PrivateDirectory checks ownership, permissions and ancestors
+ * on access because the directory can change while a worker runs.
  */
 final class FileCache extends AbstractCache
 {
@@ -44,7 +44,7 @@ final class FileCache extends AbstractCache
             return $default;
         }
         if (is_int($entry[1]) && $entry[1] <= time()) {
-            @unlink($file);
+            StateFile::removeIfUnchanged($file, $raw);
 
             return $default;
         }
@@ -65,7 +65,7 @@ final class FileCache extends AbstractCache
 
         $temporary = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
         $payload = serialize([$value, $seconds === null ? null : time() + $seconds]);
-        if (file_put_contents($temporary, $payload, \LOCK_EX) === false || !self::move($temporary, $file)) {
+        if (file_put_contents($temporary, $payload, \LOCK_EX) !== strlen($payload) || !StateFile::publish($temporary, $file)) {
             @unlink($temporary);
 
             return false;
@@ -80,8 +80,9 @@ final class FileCache extends AbstractCache
     public function delete(string $key): bool
     {
         $file = $this->file($key);
+        $this->verify();
         if (is_file($file)) {
-            @unlink($file);
+            return @unlink($file) || !is_file($file);
         }
 
         return true;
@@ -89,14 +90,17 @@ final class FileCache extends AbstractCache
 
     public function clear(): bool
     {
-        foreach (glob($this->directory . '/*.cache') ?: [] as $file) {
-            @unlink($file);
-        }
-        foreach (glob($this->directory . '/*.tmp') ?: [] as $file) {
-            @unlink($file);
+        $this->verify();
+        $ok = true;
+        foreach (['*.cache', '*.tmp'] as $pattern) {
+            foreach (PrivateDirectory::files($this->directory, $pattern) as $file) {
+                if (!@unlink($file) && is_file($file)) {
+                    $ok = false;
+                }
+            }
         }
 
-        return true;
+        return $ok;
     }
 
     public function has(string $key): bool
@@ -111,15 +115,19 @@ final class FileCache extends AbstractCache
      */
     public function sweep(): void
     {
+        $this->verify();
         $now = time();
-        foreach (glob($this->directory . '/*.cache') ?: [] as $file) {
+        foreach (PrivateDirectory::files($this->directory, '*.cache') as $file) {
             $raw = @file_get_contents($file);
-            $entry = $raw === false ? null : @unserialize($raw, ['allowed_classes' => false]);
+            if ($raw === false) {
+                continue;
+            }
+            $entry = @unserialize($raw, ['allowed_classes' => false]);
             if (is_array($entry) && is_int($entry[1] ?? null) && $entry[1] <= $now) {
-                @unlink($file);
+                StateFile::removeIfUnchanged($file, $raw);
             }
         }
-        foreach (glob($this->directory . '/*.tmp') ?: [] as $file) {
+        foreach (PrivateDirectory::files($this->directory, '*.tmp') as $file) {
             $modified = @filemtime($file);
             if ($modified !== false && $modified <= $now - self::STALE_TEMPORARY) {
                 @unlink($file);
@@ -156,20 +164,4 @@ final class FileCache extends AbstractCache
         PrivateDirectory::assert($this->directory, 'Cache directory');
     }
 
-    /**
-     * Atomic rename, with copy + unlink for filesystems that refuse to replace an existing file.
-     */
-    private static function move(string $from, string $to): bool
-    {
-        if (@rename($from, $to)) {
-            return true;
-        }
-        if (@copy($from, $to)) {
-            @unlink($from);
-
-            return true;
-        }
-
-        return false;
-    }
 }

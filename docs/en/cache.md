@@ -49,14 +49,12 @@ Keys follow PSR-16: up to 256 characters, none of `{}()/\@:`; a bad key throws
 `InvalidKeyException` (a `Psr\SimpleCache\InvalidArgumentException`). TTLs are seconds or a
 `DateInterval`; a non-positive TTL deletes. A stored `null` counts as a hit.
 
-**`FileCache` directory.** Entries are unserialized with every class allowed, so whoever can
-write to the directory can inject objects into your process. The driver creates a missing
-directory with mode `0700` and refuses, on every access, one that is a symlink, writable by
-everyone, group-writable while owned by another user, or below any world-writable ancestor without
-the sticky bit (`RuntimeException`). Without `directory` the default
-is a predictable path under the system temp dir: fine on a host that runs only your
-application, but on a shared machine set `directory` to a private path such as
-`$projectDir . '/var/cache/data'`.
+**File cache directory.** Cached entries can contain PHP objects. The directory must belong to the
+application user or root, with write access restricted to the owner. Keel creates it with mode
+`0700` and rejects a symlink or a world-writable ancestor without the sticky bit. A private
+directory under a conventional sticky `/tmp` is supported. Parent directories must also be trusted,
+including any groups that can rename their contents. On a shared host, set `directory` to an
+application-specific path such as `$projectDir . '/var/cache/data'`.
 
 `Keel\Cache\Cache` (an alias of the PSR interface) adds `remember($key, $ttl, fn() => ...)`:
 the cached value, or the closure's result stored under the key. A stored `null` is a hit.
@@ -87,7 +85,13 @@ return new CacheConfig(driver: 'redis', prefix: 'myapp:');
 | `counters` | `Keel\RateLimit\RedisCounters` as `CounterStorage` | APCu rate-limit counters: one bucket per fleet; fails closed when Redis is unreachable |
 | `metrics` | `Keel\Metrics\RedisStorage` as `MetricsStorage` | APCu metrics: one hash for the fleet, so `/metrics` on any node reports all of it |
 
+Redis counters use `EVAL` with `INCR`, `TTL` and `EXPIRE` to increment a bucket and set its
+expiry atomically. Reading the counter uses `GET`. Grant the counter user these commands on
+the configured keys.
+
 Every key starts with the prefix (`myapp:cache:`, `myapp:sess:`, `myapp:rl:`, `myapp:metrics`).
+Redis URLs accept an ACL username and password, for example `redis://worker:password@host:6379/2`. With the constructor, pass `username` and `auth`.
+
 `RedisProvider::connect()` builds the connection; register `RedisConfig` before loading the
 provider (configs are registered first, so `config/redis.php` is enough).
 
@@ -113,7 +117,7 @@ public function update(int $id, #[FromBody] ProductPatch $patch, OutputCacheStor
 ```
 
 The key is the method, scheme, host, port and path, plus the query string (`varyByQuery: true`, the default;
-`false` ignores it; a list keeps only those parameters), the listed request headers and, with
+`false` ignores it; a list keeps only those parameters), the listed request headers, the resolved locale and, with
 `varyByPrincipal: true`, the principal. Tags may name route placeholders (`product:{id}`).
 `invalidateTags()` gives each tag a new version; a stored response remembers the versions it was
 stored with and is stale once one changed, which works on any PSR-16 store without scanning keys.
@@ -122,13 +126,14 @@ responses become stale rather than fresh again.
 
 Responses get `X-Cache: HIT` or `MISS` (`OutputCacheConfig::$header`, null for none) and, on a
 hit, `Age`. Only 200 responses are stored; never those that set a cookie, say
-`Cache-Control: no-store` or `private`, stream their body or exceed
+`Cache-Control: no-cache`, `no-store` or `private`, stream their body or exceed
 `OutputCacheConfig::$maxBodyBytes` (1 MiB), nor one rendered while the handler wrote to the
-session. Only anonymous requests share a stored copy: a request with credentials (an
+session. A response with `Vary: *` bypasses storage. Each named `Vary` header must appear in
+`varyByHeaders` for its response to be stored. Only anonymous requests share a stored copy: a request with credentials (an
 `Authorization` or `Cookie` header, as in Varnish's default, or a principal attached by any
 authenticator, `X-Api-Key` included) bypasses the cache unless the route varies by principal and
 the principal is known by then: declare `#[Auth]` before `#[OutputCache]`. A route whose `#[Auth]`,
-`#[Can]` or `#[Signed]` comes after `#[OutputCache]` (or sits on the method while the cache is on
+`#[Can]`, `#[RateLimit]` or `#[Signed]` comes after `#[OutputCache]` (or sits on the method while the cache is on
 the class) is never served from the cache, since a hit would skip the guard.
 Unlike `#[CacheControl]`, which tells clients and proxies what to keep, this cache saves the work
 on the server.

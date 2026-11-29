@@ -20,9 +20,12 @@ final class LimitedStream implements StreamInterface
 {
     private const int CHUNK = 65_536;
 
-    private int $position = 0;
+    private int $position;
 
-    public function __construct(private readonly StreamInterface $stream, private readonly int $limit) {}
+    public function __construct(private readonly StreamInterface $stream, private readonly int $limit)
+    {
+        $this->position = $stream->isSeekable() ? $stream->tell() : 0;
+    }
 
     public function inner(): StreamInterface
     {
@@ -31,7 +34,8 @@ final class LimitedStream implements StreamInterface
 
     public function read(int $length): string
     {
-        $chunk = $this->stream->read($length);
+        $remaining = $this->limit - $this->position;
+        $chunk = $this->stream->read($length > $remaining ? max(1, $remaining + 1) : $length);
         $this->position += strlen($chunk);
         if ($this->position > $this->limit) {
             throw new ContentTooLargeException(sprintf('Request body exceeds %d bytes', $this->limit));
@@ -101,7 +105,10 @@ final class LimitedStream implements StreamInterface
 
     public function write(string $string): int
     {
-        return $this->stream->write($string);
+        $written = $this->stream->write($string);
+        $this->position += $written;
+
+        return $written;
     }
 
     public function getSize(): ?int

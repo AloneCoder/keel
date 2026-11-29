@@ -54,7 +54,7 @@ final class BodyLimitTest extends TestCase
         self::assertSame(100, BodyLimitConfig::parseSize(100));
         self::assertSame(0, new BodyLimitConfig(0)->maxBytes);
 
-        foreach (['ten', '1T', '-5'] as $bad) {
+        foreach (['ten', '1T', '-5', \PHP_INT_MAX . 'G', \PHP_INT_MAX . '0'] as $bad) {
             try {
                 BodyLimitConfig::parseSize($bad);
                 self::fail($bad . ' was accepted');
@@ -163,5 +163,16 @@ final class BodyLimitTest extends TestCase
         $small = new LimitedStream(Stream::create('abcdef'), 3);
         $this->expectException(ContentTooLargeException::class);
         $small->getContents();
+    }
+
+    public function testLimitedReadRespectsTheExistingStreamPosition(): void
+    {
+        $body = Stream::create('abcdef');
+        $body->seek(2);
+        $limited = new LimitedStream($body, 3);
+        self::assertSame('c', $limited->read(1));
+
+        $this->expectException(ContentTooLargeException::class);
+        $limited->read(1);
     }
 }

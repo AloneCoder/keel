@@ -275,6 +275,22 @@ final class SessionTest extends TestCase
         $middleware->process(new ServerRequest('GET', '/'), self::handler(static fn(Session $s) => $s->set('blob', str_repeat('x', 5000))));
     }
 
+    public function testZeroTtlSessionsHaveAlreadyExpired(): void
+    {
+        $id = Session::generateId();
+        $cookie = new CookieStorage(new CookieSigner(self::SECRET));
+        self::assertNull($cookie->read($cookie->encode(['name' => 'x'], 0)));
+        $directory = sys_get_temp_dir() . '/keel-tests/' . getmypid() . '/sessions[1]-' . uniqid();
+        $file = new FileStorage($directory, gcDivisor: 0);
+        foreach ([new ArrayStorage(), $file] as $storage) {
+            $storage->write($id, ['name' => 'x'], 0);
+            self::assertNull($storage->read($id));
+            self::assertNull($storage->expiresAt($id));
+        }
+        $file->write($id, [], 0);
+        self::assertSame(1, $file->gc());
+    }
+
 
     public function testTtlMustBeAtLeastOneSecond(): void
     {

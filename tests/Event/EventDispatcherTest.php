@@ -61,6 +61,19 @@ final class EventDispatcherTest extends TestCase
         self::assertSame(1, $event->seen);
     }
 
+    public function testStoppedEventsDoNotResolveTheNextListener(): void
+    {
+        $provider = new ListenerProvider();
+        $provider->add(StoppableEvent::class, static function (StoppableEvent $event): void {
+            $event->stopped = true;
+        });
+        $provider->add(StoppableEvent::class, [GreetingLog::class, 'onGreeted']);
+        $event = new StoppableEvent();
+        $dispatcher = new EventDispatcher($provider);
+        self::assertSame($event, $dispatcher->dispatch($event));
+        self::assertSame($event, new EventDispatcher(new ListenerProvider()->add(StoppableEvent::class, [GreetingLog::class, 'onGreeted']))->dispatch($event));
+    }
+
     public function testAttributeListenersAreInstantiatedFromTheContainer(): void
     {
         $container = new Container(new Definitions());

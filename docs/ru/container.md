@@ -123,6 +123,8 @@ PHP не умеет перезагружать класс, поэтому `App` 
 
 Запись файла атомарная (временный файл + `rename`).
 
+<a id="ошибки"></a>
+
 ## Ошибки
 
 - `NotFoundException` (PSR `NotFoundExceptionInterface`) — запрошенный id неизвестен и не

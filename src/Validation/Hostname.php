@@ -19,7 +19,7 @@ final readonly class Hostname implements Rule
             return null;
         }
 
-        $host = rtrim($value, '.');
+        $host = str_ends_with($value, '.') ? substr($value, 0, -1) : $value;
         if ($host === '' || strlen($host) > 253 || filter_var($host, \FILTER_VALIDATE_IP) !== false) {
             return $this->message;
         }

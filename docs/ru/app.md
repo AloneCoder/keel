@@ -26,8 +26,8 @@ exit(ConsoleFactory::create(App::boot(dirname(__DIR__)))->run());
 
 1. `Env`: снимок `getenv()`, `$_ENV`, `$_SERVER` плюс `.env`, если файл есть; реальное
    окружение имеет приоритет над файлом. Читается один раз на процесс. Переменные запроса из
-   `$_SERVER` (`HTTP_*`, `REDIRECT_*`, `REQUEST_URI`, `REMOTE_ADDR`, ...) не берутся, если их
-   нет в `getenv()` или `$_ENV`: под php-fpm они описывают один запрос, а не процесс.
+   `$_SERVER` (`HTTP_*`, `REDIRECT_*`, `REQUEST_URI`, `REMOTE_ADDR`, ...) пропускаются.
+   Одноимённая настройка процесса сохраняет значение из `getenv()` или `$_ENV`.
 2. `config/*.php` → объекты, зарегистрированные в контейнере под своим классом. Известные
    ядру: `AppConfig` (env, debug, cacheDir), `HttpConfig` (глобальные middleware),
    `DiscoveryConfig` (каталоги сканирования, по умолчанию `src/`), `ServicesConfig`
@@ -56,8 +56,8 @@ exit(ConsoleFactory::create(App::boot(dirname(__DIR__)))->run());
 рефлексия не загружаются вовсе; `keel:compile` собирает всё это заново отдельным процессом.
 
 Кэши prod не обновляются сами: после деплоя выполните `bin/console keel:compile` или
-удалите `var/cache/<env>/`. В debug кэшируется только discovery, с проверкой по числу
-файлов и максимальному mtime (проход `stat()`; пока ничего не изменилось, файлы не читаются).
+удалите `var/cache/<env>/`. В debug кэшируется только discovery, с проверкой пути, размера
+и времени изменения каждого PHP-файла в каталогах поиска.
 
 PHP не умеет перезагружать класс: если `container.php` переписан в процессе, который его уже
 загрузил (`App::compile()` и следом `App::boot()`, долгоживущий worker), следующий запуск
@@ -103,6 +103,8 @@ final class Mailer { public function __construct(private MailerConfig $config) {
 Своя discovery: реализуйте `DiscoveryInterface` (`discover(ReflectionClass)`, `result()`,
 `restore(array)`) и добавьте в `Discoverer::add()`.
 
+<a id="события-psr-14"></a>
+
 ## События (PSR-14)
 
 ```php
@@ -122,6 +124,8 @@ $this->events->dispatch(new Greeted($name));   // EventDispatcherInterface из 
 
 Ядро и рантаймы рассылают через ту же шину свои события: `RequestReceived`, `ExceptionRaised`,
 `ResponseSent`, `WorkerStarted` и `WorkerStopping`, см. [Рантаймы](runtime.md#события-жизненного-цикла).
+
+<a id="логирование"></a>
 
 ## Логирование
 

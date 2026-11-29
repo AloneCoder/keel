@@ -11,16 +11,21 @@ namespace Keel\RateLimit;
  */
 final class RedisCounters implements ReadableCounters
 {
+    private const string INCREMENT = <<<'LUA'
+        local count = redis.call('INCR', KEYS[1])
+        if count == 1 or redis.call('TTL', KEYS[1]) == -1 then
+            redis.call('EXPIRE', KEYS[1], ARGV[1])
+        end
+        return count
+        LUA;
+
     public function __construct(private readonly \Redis $redis, private readonly string $prefix = 'keel:rl:') {}
 
     public function increment(string $key, int $ttl): int
     {
         $name = $this->prefix . $key;
         try {
-            $value = $this->redis->incr($name);
-            if ($value === 1) {
-                $this->redis->expire($name, max(1, $ttl));
-            }
+            $value = $this->redis->eval(self::INCREMENT, [$name, max(1, $ttl)], 1);
         } catch (\RedisException) {
             return \PHP_INT_MAX;
         }

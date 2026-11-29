@@ -203,11 +203,13 @@ final class RateLimitTest extends TestCase
         $limiter = new RateLimiter(new InMemoryCounters(), $this->clock());
 
         foreach ([[5, 0], [5, -60], [0, 60], [-1, 60]] as [$limit, $window]) {
-            try {
-                $limiter->hit('k', $limit, $window);
-                self::fail(sprintf('accepted limit %d, window %d', $limit, $window));
-            } catch (\InvalidArgumentException $e) {
-                self::assertSame(sprintf('Rate limit needs a limit and a window of at least 1, got limit %d and window %d', $limit, $window), $e->getMessage());
+            foreach ([$limiter->hit(...), $limiter->exhausted(...)] as $check) {
+                try {
+                    $check('k', $limit, $window);
+                    self::fail(sprintf('accepted limit %d, window %d', $limit, $window));
+                } catch (\InvalidArgumentException $e) {
+                    self::assertSame(sprintf('Rate limit needs a limit and a window of at least 1, got limit %d and window %d', $limit, $window), $e->getMessage());
+                }
             }
         }
 

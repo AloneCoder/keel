@@ -96,22 +96,23 @@ final class PathParser
 
             $variables[] = $name;
             $patterns[] = $pattern;
-            $regex .= preg_quote(substr($path, $offset, $position - $offset), '~');
+            $regex .= self::literal(substr($path, $offset, $position - $offset), $path);
             $regex .= '(' . $pattern . ')';
             $offset = $position + strlen($whole);
         }
 
-        if ($variables === []) {
-            if (str_contains($path, '{') || str_contains($path, '}')) {
-                throw new RoutingException(sprintf('Malformed placeholder in "%s"', $path));
-            }
+        $regex .= self::literal(substr($path, $offset), $path);
 
-            return ['regex' => null, 'variables' => [], 'patterns' => []];
+        return ['regex' => $variables === [] ? null : $regex, 'variables' => $variables, 'patterns' => $patterns];
+    }
+
+    private static function literal(string $part, string $path): string
+    {
+        if (str_contains($part, '{') || str_contains($part, '}')) {
+            throw new RoutingException(sprintf('Malformed placeholder in "%s"', $path));
         }
 
-        $regex .= preg_quote(substr($path, $offset), '~');
-
-        return ['regex' => $regex, 'variables' => $variables, 'patterns' => $patterns];
+        return preg_quote($part, '~');
     }
 
     /**

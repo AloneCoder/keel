@@ -53,7 +53,12 @@ final class UrlGenerator
             unset($params[$variable]);
         }
 
-        $query = array_filter($params, static fn(mixed $value): bool => $value !== null);
+        $query = [];
+        foreach ($params as $key => $value) {
+            if ($value !== null) {
+                $query[$key] = $value instanceof \Stringable ? (string) $value : $value;
+            }
+        }
 
         return $query === [] ? $path : $path . '?' . http_build_query($query, '', '&', \PHP_QUERY_RFC3986);
     }

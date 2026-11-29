@@ -36,6 +36,9 @@ final class SchemaBuilder
     /** @var array<class-string, string> */
     private array $names = [];
 
+    /** @param list<string> $reservedNames */
+    public function __construct(private readonly array $reservedNames = []) {}
+
     /**
      * @return array<string, array<string, mixed>>
      */
@@ -58,7 +61,7 @@ final class SchemaBuilder
             return $scalar;
         }
         if ($type === 'array' || $type === 'iterable' || $type === 'list') {
-            return ['type' => 'array', 'items' => $items === null ? [] : $this->named($items)];
+            return $this->arraySchema($items);
         }
         if ($type === Page::class) {
             return $this->pageSchema($items);
@@ -138,7 +141,7 @@ final class SchemaBuilder
                 $members[] = ['type' => 'null'];
             }
 
-            return ['oneOf' => $members];
+            return ['anyOf' => array_map(static fn(array $schema): array|\stdClass => $schema ?: (object) [], $members)];
         }
 
         if (!$type instanceof \ReflectionNamedType) {
@@ -152,7 +155,7 @@ final class SchemaBuilder
         } elseif ($type->isBuiltin() || $name === 'self' || $name === 'static') {
             $schema = match ($name) {
                 'null' => ['type' => 'null'],
-                'array', 'iterable' => ['type' => 'array', 'items' => $items === null ? [] : $this->named($items)],
+                'array', 'iterable' => $this->arraySchema($items),
                 'object' => ['type' => 'object'],
                 default => [],
             };
@@ -177,7 +180,7 @@ final class SchemaBuilder
         return [
             'type' => 'object',
             'properties' => [
-                'items' => ['type' => 'array', 'items' => $items === null ? [] : $this->named($items)],
+                'items' => $this->arraySchema($items),
                 'page' => ['type' => 'integer', 'minimum' => 1],
                 'perPage' => ['type' => 'integer', 'minimum' => 1],
                 'total' => ['type' => 'integer', 'minimum' => 0],
@@ -185,6 +188,14 @@ final class SchemaBuilder
             ],
             'required' => ['items', 'page', 'perPage', 'total', 'pages'],
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private function arraySchema(?string $items): array
+    {
+        $schema = $items === null ? [] : $this->named($items);
+
+        return $schema === [] ? ['type' => 'array'] : ['type' => 'array', 'items' => $schema];
     }
 
     /**
@@ -218,37 +229,39 @@ final class SchemaBuilder
             return $this->names[$class];
         }
 
-        $short = substr($class, (int) strrpos($class, '\\') + 1);
-        $name = isset($this->schemas[$short]) ? str_replace('\\', '.', $class) : $short;
+        $reflection = new \ReflectionClass($class);
+        $short = $reflection->getShortName();
+        $name = $short;
+        if (isset($this->schemas[$short]) || in_array($short, $this->reservedNames, true)) {
+            $base = str_replace('\\', '.', $class);
+            $name = $base;
+            for ($n = 2; isset($this->schemas[$name]) || in_array($name, $this->reservedNames, true); $n++) {
+                $name = $base . $n;
+            }
+        }
         $this->names[$class] = $name;
         $this->schemas[$name] = ['type' => 'object'];
 
         $properties = [];
         $required = [];
-        $constructor = new \ReflectionClass($class)->getConstructor();
+        $constructor = $reflection->getConstructor();
         foreach ($constructor === null ? [] : $constructor->getParameters() as $parameter) {
-            $properties[$parameter->getName()] = $this->forParameter($parameter);
-            if (self::isRequired($parameter)) {
+            $properties[$parameter->getName()] = $this->forParameter($parameter) ?: (object) [];
+            if (!$parameter->isDefaultValueAvailable() && !$parameter->allowsNull()) {
                 $required[] = $parameter->getName();
             }
         }
 
-        $schema = ['type' => 'object', 'properties' => $properties];
+        $schema = ['type' => 'object'];
+        if ($properties !== []) {
+            $schema['properties'] = $properties;
+        }
         if ($required !== []) {
             $schema['required'] = $required;
         }
         $this->schemas[$name] = $schema;
 
         return $name;
-    }
-
-    private static function isRequired(\ReflectionParameter $parameter): bool
-    {
-        if ($parameter->getAttributes(NotBlank::class) !== []) {
-            return true;
-        }
-
-        return !$parameter->isDefaultValueAvailable() && !$parameter->allowsNull();
     }
 
     /**

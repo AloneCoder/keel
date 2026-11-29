@@ -6,12 +6,20 @@ namespace Keel\Tests\Http\Fixtures;
 
 use Keel\Http\Attribute\FromCookie;
 use Keel\Http\Attribute\FromHeader;
+use Keel\Http\Attribute\FromQuery;
 use Keel\Http\Input;
 use Keel\Routing\Attribute\Get;
 use Keel\Routing\Attribute\Post;
+use Keel\Tests\Kernel\Fixtures\Role;
 
 final class InputController
 {
+    #[Get('/role')]
+    public function role(#[FromQuery] Role $role = Role::User): string
+    {
+        return $role->value;
+    }
+
     /** @return array<string, mixed> */
     #[Post('/items/{id}')]
     public function update(Input $input): array

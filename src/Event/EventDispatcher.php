@@ -21,14 +21,18 @@ final class EventDispatcher implements EventDispatcherInterface
      */
     public function dispatch(object $event): object
     {
+        if ($event instanceof StoppableEventInterface && $event->isPropagationStopped()) {
+            return $event;
+        }
+
         foreach ($this->listeners->getListenersForEvent($event) as $listener) {
-            if ($event instanceof StoppableEventInterface && $event->isPropagationStopped()) {
-                break;
-            }
             if (!is_callable($listener)) {
                 throw new \LogicException('Listener provider returned a non-callable listener');
             }
             $listener($event);
+            if ($event instanceof StoppableEventInterface && $event->isPropagationStopped()) {
+                break;
+            }
         }
 
         return $event;

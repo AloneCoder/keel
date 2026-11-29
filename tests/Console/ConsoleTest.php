@@ -115,6 +115,8 @@ final class ConsoleTest extends TestCase
         $php = (string) ServeCommand::command('/app', 'public', '127.0.0.1', '8080', false, false, false);
         self::assertStringContainsString("-S '127.0.0.1:8080' -t '/app/public' '/app/public/index.php'", $php);
 
+        $originalBinary = getenv('FRANKENPHP_BINARY');
+        $originalPath = getenv('PATH');
         putenv('FRANKENPHP_BINARY=' . \PHP_BINARY);
         try {
             $worker = ServeCommand::command('/app/', 'web', '0.0.0.0', '80', true, true, true);
@@ -123,17 +125,13 @@ final class ConsoleTest extends TestCase
             self::assertStringContainsString("--watch='/app/src/**/*.php'", $worker);
             self::assertStringContainsString("--watch='/app/.env'", $worker);
             self::assertStringNotContainsString('--worker', (string) ServeCommand::command('/app', 'public', 'h', '1', true, false, false));
-        } finally {
-            putenv('FRANKENPHP_BINARY');
-        }
 
-        putenv('FRANKENPHP_BINARY=/nonexistent/frankenphp');
-        putenv('PATH=/nonexistent');
-        try {
+            putenv('FRANKENPHP_BINARY=/nonexistent/frankenphp');
+            putenv('PATH=/nonexistent');
             self::assertNull(ServeCommand::command('/app', 'public', 'h', '1', true, false, false));
         } finally {
-            putenv('FRANKENPHP_BINARY');
-            putenv('PATH=' . (getenv('PATH') ?: '/usr/bin:/bin'));
+            putenv($originalBinary === false ? 'FRANKENPHP_BINARY' : 'FRANKENPHP_BINARY=' . $originalBinary);
+            putenv($originalPath === false ? 'PATH' : 'PATH=' . $originalPath);
         }
     }
 

@@ -81,6 +81,9 @@ final class PaginationTest extends TestCase
         $response = $kernel->handle(new ServerRequest('GET', '/addresses?page=0&perPage=500'));
         self::assertSame(400, $response->getStatusCode());
         self::assertSame(['page: must be at least 1', 'perPage: must be at most 100'], self::json($response)['errors']);
+
+        $response = $kernel->handle(new ServerRequest('GET', '/addresses?page=' . \PHP_INT_MAX . '&perPage=2'));
+        self::assertSame(400, $response->getStatusCode());
     }
 
     public function testOpenApiDocumentsThePageEnvelopeWithItsElementType(): void

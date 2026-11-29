@@ -63,7 +63,7 @@ final class CookieStorage implements SessionStorageInterface, SessionExpiry
         }
 
         $decoded = json_decode($payload, true);
-        if (!is_array($decoded) || !is_int($decoded['exp'] ?? null) || !is_array($decoded['data'] ?? null) || $decoded['exp'] < time()) {
+        if (!is_array($decoded) || !is_int($decoded['exp'] ?? null) || !is_array($decoded['data'] ?? null) || $decoded['exp'] <= time()) {
             return null;
         }
 

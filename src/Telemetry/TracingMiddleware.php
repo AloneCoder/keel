@@ -43,7 +43,7 @@ final class TracingMiddleware implements MiddlewareInterface
 
     /** Query parameters (compared case-insensitively) whose values never reach the tracing backend. */
     public const array SENSITIVE_QUERY = [
-        'signature', 'sig', 'x-goog-signature', 'awsaccesskeyid', 'token', 'access_token', 'refresh_token',
+        'signature', 'sig', 'x-goog-signature', 'awsaccesskeyid', 'x-amz-signature', 'x-amz-security-token', 'token', 'access_token', 'refresh_token',
         'id_token', 'code', 'password', 'secret', 'api_key', 'apikey', 'key',
     ];
 
@@ -145,10 +145,6 @@ final class TracingMiddleware implements MiddlewareInterface
     }
 
     /**
-     * The route pattern: from the routing result when routing already ran, else a lookup, so a
-     * global middleware still names spans by route instead of by concrete path.
-     */
-    /**
      * The query with the values of SENSITIVE_QUERY parameters replaced by "REDACTED".
      */
     private static function redacted(string $query): string
@@ -156,7 +152,7 @@ final class TracingMiddleware implements MiddlewareInterface
         $pairs = explode('&', $query);
         foreach ($pairs as $i => $pair) {
             [$name, $value] = explode('=', $pair, 2) + [1 => ''];
-            if ($value !== '' && in_array(strtolower(urldecode($name)), self::SENSITIVE_QUERY, true)) {
+            if ($value !== '' && in_array(strtolower(explode('[', urldecode($name), 2)[0]), self::SENSITIVE_QUERY, true)) {
                 $pairs[$i] = $name . '=REDACTED';
             }
         }
@@ -164,6 +160,10 @@ final class TracingMiddleware implements MiddlewareInterface
         return implode('&', $pairs);
     }
 
+    /**
+     * The route pattern: from the routing result when routing already ran, else a lookup, so a
+     * global middleware still names spans by route instead of by concrete path.
+     */
     private function route(ServerRequestInterface $request): ?string
     {
         $match = $request->getAttribute(RouteMatch::class);

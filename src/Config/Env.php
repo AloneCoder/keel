@@ -28,9 +28,8 @@ final readonly class Env
     ];
 
     /**
-     * Merges getenv(), $_ENV and $_SERVER (string values only); later sources win. From $_SERVER,
-     * request variables (HTTP_*, REDIRECT_*, REQUEST_URI, ...) are taken only when getenv() or
-     * $_ENV also has them.
+     * Merges getenv(), $_ENV and server configuration. Request metadata in $_SERVER is skipped
+     * even when a process variable has the same name.
      */
     public static function fromGlobals(): self
     {
@@ -47,7 +46,7 @@ final readonly class Env
             if (!is_string($key) || !is_string($value)) {
                 continue;
             }
-            if (!array_key_exists($key, $values) && self::isRequestKey($key)) {
+            if (self::isRequestKey($key)) {
                 continue;
             }
             $values[$key] = $value;

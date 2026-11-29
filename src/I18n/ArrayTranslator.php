@@ -41,12 +41,14 @@ final class ArrayTranslator implements Translator, LocaleAware, Resettable
     public function trans(string $key, array $params = [], ?string $domain = null, ?string $locale = null): string
     {
         $locale = $this->supported($locale);
-        $message = $this->lookup($key, $domain ?? $this->config->domain, $locale);
-        if ($message === null) {
+        $translation = $this->lookup($key, $domain ?? $this->config->domain, $locale);
+        if ($translation === null) {
             return $key;
         }
 
-        return self::format($message, $params, $locale);
+        [$message, $language] = $translation;
+
+        return self::format($message, $params, $language);
     }
 
     public function has(string $key, ?string $domain = null, ?string $locale = null): bool
@@ -94,15 +96,17 @@ final class ArrayTranslator implements Translator, LocaleAware, Resettable
         return $replacements === [] ? $message : strtr($message, $replacements);
     }
 
-    private function lookup(string $key, string $domain, string $locale): ?string
+    /** @return array{string, string}|null Message and catalogue locale. */
+    private function lookup(string $key, string $domain, string $locale): ?array
     {
         $message = $this->find($key, $domain, $locale);
-        $fallback = $this->config->fallbackLocale ?? $this->config->defaultLocale;
-        if ($message === null && $fallback !== $locale) {
-            $message = $this->find($key, $domain, $fallback);
+        if ($message !== null) {
+            return [$message, $locale];
         }
+        $fallback = $this->config->fallbackLocale ?? $this->config->defaultLocale;
+        $message = $fallback === $locale ? null : $this->find($key, $domain, $fallback);
 
-        return $message;
+        return $message === null ? null : [$message, $fallback];
     }
 
     private function find(string $key, string $domain, string $locale): ?string

@@ -52,7 +52,8 @@ final class AvatarController
 
 Paths are relative and `/`-separated; `..`, absolute paths, drive letters and NUL bytes are
 refused (`StorageException`), so a path built from request data cannot leave the root. Missing
-directories are created on write. A disk with a `url` may be served by the web server, so it
+directories are created on write. Local filesystem operations reject symbolic links inside
+the configured root. A write or upload replaces the destination only after the transfer succeeds. A disk with a `url` may be served by the web server, so it
 refuses names the server could execute or obey, whatever the driver: `.php`, `.phtml`, `.phtm`,
 `.phar` (also inside a name, `x.php.png`, which Apache's `AddHandler` runs), `.shtml`, `.cgi`, `.fcgi`,
 `.pl`, `.py`, `.rb`, `.asp`, `.aspx`, `.jsp`, `.jspx`, `.cfm`, `.htaccess`, `.user.ini` and `web.config`.

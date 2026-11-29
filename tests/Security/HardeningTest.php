@@ -229,17 +229,27 @@ final class HardeningTest extends TestCase
         $definitions->instance(TracerProviderInterface::class, new TracerProvider(new SimpleSpanProcessor($exporter)));
         $kernel = Kernel::build($definitions, [FeedController::class], [TracingMiddleware::class]);
 
-        $kernel->handle(new ServerRequest('GET', 'https://app.test/feed?expires=1893456000&signature=9f86d0&Access_Token=t&page=2'));
+        $kernel->handle(new ServerRequest('GET', 'https://app.test/feed?expires=1893456000&signature=9f86d0&Access_Token=t&X-Amz-Signature=s&token%5B%5D=t&page=2'));
         $kernel->handle(new ServerRequest('Xac2d6c3f', 'https://app.test/feed'));
 
         [$signed, $odd] = $exporter->getSpans();
         self::assertInstanceOf(ImmutableSpan::class, $signed);
         self::assertInstanceOf(ImmutableSpan::class, $odd);
         self::assertSame('GET /feed', $signed->getName());
-        self::assertSame('expires=1893456000&signature=REDACTED&Access_Token=REDACTED&page=2', $signed->getAttributes()->get('url.query'));
+        self::assertSame('expires=1893456000&signature=REDACTED&Access_Token=REDACTED&X-Amz-Signature=REDACTED&token%5B%5D=REDACTED&page=2', $signed->getAttributes()->get('url.query'));
         self::assertSame('HTTP', $odd->getName());
         self::assertSame('_OTHER', $odd->getAttributes()->get('http.request.method'));
         self::assertSame('Xac2d6c3f', $odd->getAttributes()->get('http.request.method_original'));
+    }
+
+    public function testInvalidRedisUrlDoesNotExposeCredentials(): void
+    {
+        try {
+            \Keel\Redis\RedisConfig::fromUrl('unknown://user:test-password@example.test');
+            self::fail('An unsupported scheme must fail');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringNotContainsString('test-password', $e->getMessage());
+        }
     }
 
     public function testAnExplicitLocaleNeverLeavesTheConfiguredOnes(): void

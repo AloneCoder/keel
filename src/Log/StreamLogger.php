@@ -54,8 +54,6 @@ final class StreamLogger extends AbstractLogger
     /** The date the open stream was rotated for, with daily rotation. */
     private ?string $day = null;
 
-    private bool $syslogOpen = false;
-
     /**
      * @param string|null $channel a channel of the config; the default channel when null
      */
@@ -150,8 +148,7 @@ final class StreamLogger extends AbstractLogger
                 ],
                 $value instanceof \DateTimeInterface => $value->format(\DateTimeInterface::RFC3339_EXTENDED),
                 $value instanceof \UnitEnum => $value instanceof \BackedEnum ? $value->value : $value->name,
-                $value instanceof \Stringable => (string) $value,
-                is_object($value) => $value instanceof \JsonSerializable ? $value : $value::class,
+                is_object($value) => self::objectValue($value),
                 is_array($value) => $depth < 5 ? self::normalize($value, $depth + 1) : '[array]',
                 is_resource($value) => '[resource]',
                 default => $value,
@@ -161,13 +158,28 @@ final class StreamLogger extends AbstractLogger
         return $normalized;
     }
 
+    private static function objectValue(object $value): mixed
+    {
+        try {
+            if ($value instanceof \Stringable) {
+                return (string) $value;
+            }
+            if ($value instanceof \JsonSerializable) {
+                // Materialize the JSON here so one failing object cannot discard the record.
+                return json_decode((string) json_encode($value, \JSON_PARTIAL_OUTPUT_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE));
+            }
+        } catch (\Throwable) {
+            return $value::class;
+        }
+
+        return $value::class;
+    }
+
     private function write(string $level, string $line): void
     {
         if ($this->settings['syslog'] !== null) {
-            if (!$this->syslogOpen) {
-                openlog($this->settings['syslog'], \LOG_PID | \LOG_ODELAY, \LOG_USER);
-                $this->syslogOpen = true;
-            }
+            // The syslog identifier is shared by every channel in the process.
+            openlog($this->settings['syslog'], \LOG_PID | \LOG_ODELAY, \LOG_USER);
             syslog(self::SYSLOG_PRIORITIES[$level] ?? \LOG_INFO, rtrim($line, "\n"));
 
             return;

@@ -62,7 +62,7 @@ final class OutputCacheStore
         }
         /** @var array<string, string> $stamped */
         $stamped = array_filter($entry['tags'], is_string(...));
-        if ($stamped !== [] && $this->versions(array_keys($stamped), false) !== $stamped) {
+        if ($stamped !== [] && $this->versions(array_map(strval(...), array_keys($stamped)), false) !== $stamped) {
             return null;
         }
         $headers = [];

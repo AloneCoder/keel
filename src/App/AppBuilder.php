@@ -11,6 +11,7 @@ use Keel\Config\HttpConfig;
 use Keel\Config\ServicesConfig;
 use Keel\Container\Compiler;
 use Keel\Container\Container;
+use Keel\Container\DefaultBindings;
 use Keel\Container\Definitions;
 use Keel\Container\Exception\ContainerException;
 use Keel\Discovery\CommandDiscovery;
@@ -147,39 +148,17 @@ final class AppBuilder
         $discoverer->get(ServiceDiscovery::class)->register($definitions);
 
         // Listeners are an argument of the provider, so a production boot registers nothing.
-        $provider = $definitions->definition(ListenerProvider::class) ?? $definitions->set(ListenerProvider::class);
-        $provider->argument('listeners', $discoverer->get(ListenerDiscovery::class)->result());
-        if (self::unbound($definitions, ListenerProviderInterface::class)) {
-            $provider->alias(ListenerProviderInterface::class);
-        }
-        if ($definitions->definition(EventDispatcher::class) === null) {
-            $dispatcher = $definitions->set(EventDispatcher::class);
-            if (self::unbound($definitions, EventDispatcherInterface::class)) {
-                $dispatcher->alias(EventDispatcherInterface::class);
-            }
-        }
+        $provider = DefaultBindings::register($definitions, ListenerProvider::class, ListenerProviderInterface::class);
+        $provider?->argument('listeners', $discoverer->get(ListenerDiscovery::class)->result());
+        DefaultBindings::register($definitions, EventDispatcher::class, EventDispatcherInterface::class);
         Kernel::registerDefaults($definitions);
-        if ($definitions->definition(StreamLogger::class) === null && self::unbound($definitions, LoggerInterface::class)) {
-            $definitions->set(StreamLogger::class)->alias(LoggerInterface::class);
+        if (!DefaultBindings::bound($definitions, LoggerInterface::class)) {
+            DefaultBindings::register($definitions, StreamLogger::class, LoggerInterface::class);
         }
-        if ($definitions->definition(LogContext::class) === null) {
-            $definitions->set(LogContext::class);
-        }
+        DefaultBindings::register($definitions, LogContext::class);
         $configure?->__invoke($definitions, $env);
 
         return [$definitions, $discoverer];
-    }
-
-    /**
-     * True when the application bound nothing to $id: no definition, alias or instance. Only
-     * then does a framework default take the id; a definition registered under the id itself
-     * must not be shadowed by a default alias.
-     */
-    private static function unbound(Definitions $definitions, string $id): bool
-    {
-        return $definitions->definition($id) === null
-            && !isset($definitions->aliases()[$id])
-            && !isset($definitions->instances()[$id]);
     }
 
     /**

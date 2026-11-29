@@ -231,6 +231,13 @@ final class RouterTest extends TestCase
         self::assertSame('/api/users/5?page=2&sort=name', $router->generate('users.show', ['id' => 5, 'page' => 2, 'sort' => 'name', 'skip' => null]));
         self::assertSame('/api/users/5/posts/hello%20w%C3%B6rld', $router->generate('users.post', ['id' => 5, 'slug' => 'hello wörld']));
         self::assertSame('/api/users/search', $router->generate('users.search'));
+        $sort = new class implements \Stringable {
+            public function __toString(): string
+            {
+                return 'by name';
+            }
+        };
+        self::assertSame('/api/users/search?sort=by%20name', $router->generate('users.search', ['sort' => $sort]));
     }
 
     public function testGenerateValidatesParameters(): void

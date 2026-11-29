@@ -115,12 +115,30 @@ final class MailTest extends TestCase
         $transport = new MemoryTransport();
         $mailer = new Mailer(new SymfonyMailer($transport), new MailConfig('memory://default', from: 'no-reply@example.com'), $deferred);
 
-        $mailer->defer(new Email()->to('bob@example.com')->subject('Later')->text('Hello'));
+        $message = new Email()->to('bob@example.com')->subject('Later')->text('Hello');
+        $mailer->defer($message);
+        $message->to('ann@example.com')->subject('Another message');
         self::assertSame(1, $deferred->pending());
         self::assertSame([], $transport->sent());
 
         self::assertSame(1, $deferred->run());
-        self::assertSame('no-reply@example.com', $transport->last()?->getEnvelope()->getSender()->getAddress());
+        $sent = $transport->last();
+        self::assertNotNull($sent);
+        self::assertSame('bob@example.com', $sent->getEnvelope()->getRecipients()[0]->getAddress());
+        self::assertStringContainsString('Subject: Later', $sent->toString());
+        self::assertSame('no-reply@example.com', $sent->getEnvelope()->getSender()->getAddress());
+    }
+
+    public function testDeferRejectsMissingSenderBeforeQueueing(): void
+    {
+        $tasks = new DeferredTasks();
+        $mailer = new Mailer(new SymfonyMailer(new MemoryTransport()), new MailConfig('memory://default'), $tasks);
+        try {
+            $mailer->defer(new Email()->to('bob@example.com')->text('Hello'));
+            self::fail('Missing sender was accepted');
+        } catch (\Symfony\Component\Mime\Exception\LogicException) {
+            self::assertSame(0, $tasks->pending());
+        }
     }
 
     public function testDeferWithoutDeferredTasksIsALogicError(): void

@@ -6,6 +6,7 @@ namespace Keel\Kernel;
 
 use Keel\Container\Container;
 use Keel\Container\ContainerInterface;
+use Keel\Container\DefaultBindings;
 use Keel\Container\Definitions;
 use Keel\Http\ArgumentResolver;
 use Keel\Http\Pipeline;
@@ -92,47 +93,39 @@ final class Kernel implements RequestHandlerInterface
      */
     public static function registerDefaults(Definitions $definitions): void
     {
-        $aliases = $definitions->aliases();
-        $factories = [
+        DefaultBindings::register(
+            $definitions,
+            Psr17Factory::class,
             ResponseFactoryInterface::class,
             StreamFactoryInterface::class,
             ServerRequestFactoryInterface::class,
             RequestFactoryInterface::class,
             UriFactoryInterface::class,
             UploadedFileFactoryInterface::class,
-        ];
-
-        $instances = $definitions->instances();
-        $bound = static fn(string $id): bool => $definitions->definition($id) !== null || isset($aliases[$id]) || isset($instances[$id]);
-
-        $psr17 = $definitions->definition(Psr17Factory::class) ?? $definitions->set(Psr17Factory::class);
-        foreach ($factories as $interface) {
-            if (!$bound($interface)) {
-                $psr17->alias($interface);
-            }
+        );
+        if (!DefaultBindings::bound($definitions, ServerRequestCreatorInterface::class)) {
+            DefaultBindings::register($definitions, ServerRequestCreator::class);
+            DefaultBindings::register($definitions, GlobalsRequestCreator::class, ServerRequestCreatorInterface::class);
         }
-
-        if ($definitions->definition(ServerRequestCreator::class) === null && !$bound(ServerRequestCreatorInterface::class)) {
-            $definitions->set(ServerRequestCreator::class);
-            $definitions->set(GlobalsRequestCreator::class)->alias(ServerRequestCreatorInterface::class);
-        }
-        if ($definitions->definition(Responder::class) === null) {
-            $definitions->set(Responder::class);
-        }
-        if ($definitions->definition(ArgumentResolver::class) === null) {
-            $definitions->set(ArgumentResolver::class);
-        }
-        if ($definitions->definition(Redirector::class) === null) {
-            $definitions->set(Redirector::class);
-        }
-        if ($definitions->definition(DeferredTasks::class) === null) {
-            $definitions->set(DeferredTasks::class);
+        foreach ([Responder::class, ArgumentResolver::class, Redirector::class, DeferredTasks::class] as $service) {
+            DefaultBindings::register($definitions, $service);
         }
     }
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        return $this->pipeline->handle($request);
+        $response = $this->pipeline->handle($request);
+        if ($request->getMethod() !== 'HEAD') {
+            return $response;
+        }
+
+        // Middleware computes representation headers from the real body before it is suppressed.
+        $size = $response->getBody()->getSize();
+        if ($size !== null && $size > 0 && !$response->hasHeader('Content-Length') && !$response->hasHeader('Transfer-Encoding')) {
+            $response = $response->withHeader('Content-Length', (string) $size);
+        }
+
+        return $response->withBody($this->container->get(StreamFactoryInterface::class)->createStream());
     }
 
     /**

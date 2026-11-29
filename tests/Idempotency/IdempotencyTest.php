@@ -11,6 +11,7 @@ use Keel\Container\Definitions;
 use Keel\Http\CallableHandler;
 use Keel\Http\Exception\ConflictException;
 use Keel\Http\Exception\UnprocessableContentException;
+use Keel\Http\Stream\IteratorStream;
 use Keel\Idempotency\Attribute\Idempotent;
 use Keel\Idempotency\IdempotencyConfig;
 use Keel\Idempotency\IdempotencyMiddleware;
@@ -21,6 +22,7 @@ use Keel\Testing\TestClient;
 use Keel\Tests\Idempotency\Fixtures\OrderController;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\ServerRequest;
+use Nyholm\Psr7\UploadedFile;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -94,6 +96,35 @@ final class IdempotencyTest extends TestCase
         OrderController::$fail = false;
         $client->json('POST', '/orders', ['item' => 'book'], ['Idempotency-Key' => 'k-4'])->assertStatus(201)->assertJson(['id' => 1])->assertHeaderMissing(IdempotencyMiddleware::REPLAYED);
         $client->json('POST', '/orders', ['item' => 'book'], ['Idempotency-Key' => 'k-4'])->assertHeader(IdempotencyMiddleware::REPLAYED, 'true');
+    }
+
+    public function testExpiredResponseCanBeReplacedBeforeTheLockTtlElapses(): void
+    {
+        $middleware = new IdempotencyMiddleware($this->cache, new IdempotencyConfig(ttl: 1, lockTtl: 60), new InMemoryCounters());
+        $request = new ServerRequest('POST', '/pay', ['Idempotency-Key' => 'short-ttl']);
+        $handler = new CallableHandler(static fn(): ResponseInterface => new Psr17Factory()->createResponse(201));
+        self::assertSame(201, $middleware->process($request, $handler)->getStatusCode());
+        sleep(1);
+        self::assertFalse($middleware->process($request, $handler)->hasHeader(IdempotencyMiddleware::REPLAYED));
+    }
+
+    public function testFingerprintingLeavesNestedStreamedUploadsReadable(): void
+    {
+        $middleware = new IdempotencyMiddleware($this->cache, locks: new InMemoryCounters());
+        $request = static fn(): ServerRequestInterface => new ServerRequest('POST', '/upload', ['Idempotency-Key' => 'one'])
+            ->withUploadedFiles(['docs' => [new UploadedFile(new IteratorStream(['first', ' second']), 12, \UPLOAD_ERR_OK, 'example.txt', 'text/plain')]]);
+        $handler = new CallableHandler(static function (ServerRequestInterface $req): ResponseInterface {
+            $files = $req->getUploadedFiles();
+            self::assertIsArray($files['docs']);
+            $file = $files['docs'][0];
+            self::assertInstanceOf(\Psr\Http\Message\UploadedFileInterface::class, $file);
+            self::assertSame('example.txt', $file->getClientFilename());
+            self::assertSame('first second', $file->getStream()->getContents());
+
+            return new Psr17Factory()->createResponse(201);
+        });
+        self::assertSame(201, $middleware->process($request(), $handler)->getStatusCode());
+        self::assertTrue($middleware->process($request(), $handler)->hasHeader(IdempotencyMiddleware::REPLAYED));
     }
 
     public function testConcurrentRepeatGets409(): void

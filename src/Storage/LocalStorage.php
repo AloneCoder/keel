@@ -29,12 +29,15 @@ final class LocalStorage implements Storage
         $file = $this->target($path);
         $this->prepare(dirname($file));
         $temporary = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
-        $written = is_resource($contents)
-            ? (($target = @fopen($temporary, 'wb')) !== false && stream_copy_to_stream($contents, $target) !== false && fclose($target))
-            : (is_string($contents) && @file_put_contents($temporary, $contents) !== false);
-        if (!$written || !@rename($temporary, $file)) {
-            @unlink($temporary);
-            throw new StorageException(sprintf('Cannot write "%s"', $path));
+        try {
+            $written = is_string($contents) || is_resource($contents) ? @file_put_contents($temporary, $contents) : false;
+            if ($written === false || (is_string($contents) && $written !== strlen($contents)) || !@rename($temporary, $file)) {
+                throw new StorageException(sprintf('Cannot write "%s"', $path));
+            }
+        } finally {
+            if (is_file($temporary)) {
+                @unlink($temporary);
+            }
         }
     }
 
@@ -45,7 +48,17 @@ final class LocalStorage implements Storage
         }
         $target = $this->target($path);
         $this->prepare(dirname($target));
-        $file->moveTo($target);
+        $temporary = $target . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        try {
+            $file->moveTo($temporary);
+        } catch (\RuntimeException $e) {
+            @unlink($temporary);
+            throw new StorageException(sprintf('Cannot store upload "%s"', $path), 0, $e);
+        }
+        if (!@rename($temporary, $target)) {
+            @unlink($temporary);
+            throw new StorageException(sprintf('Cannot store upload "%s"', $path));
+        }
     }
 
     public function read(string $path): string
@@ -126,7 +139,15 @@ final class LocalStorage implements Storage
 
     private function file(string $path): string
     {
-        return $this->root . '/' . Path::normalize($path);
+        $file = $this->root;
+        foreach (explode('/', Path::normalize($path)) as $segment) {
+            $file .= '/' . $segment;
+            if (is_link($file)) {
+                throw new StorageException(sprintf('Storage path "%s" contains a symbolic link', $path));
+            }
+        }
+
+        return $file;
     }
 
     /**

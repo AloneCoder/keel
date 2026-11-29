@@ -26,8 +26,8 @@ exit(ConsoleFactory::create(App::boot(dirname(__DIR__)))->run());
 
 1. `Env`: a snapshot of `getenv()`, `$_ENV`, `$_SERVER` plus `.env` when the file exists;
    the real environment wins over the file. Read once per process. Request variables in
-   `$_SERVER` (`HTTP_*`, `REDIRECT_*`, `REQUEST_URI`, `REMOTE_ADDR`, ...) are left out unless
-   `getenv()` or `$_ENV` also has them: under php-fpm they describe one request, not the process.
+   `$_SERVER` (`HTTP_*`, `REDIRECT_*`, `REQUEST_URI`, `REMOTE_ADDR`, ...) are ignored.
+   A process setting with the same name keeps the value supplied by `getenv()` or `$_ENV`.
 2. `config/*.php` → objects registered in the container under their class. Known to the
    core: `AppConfig` (env, debug, cacheDir), `HttpConfig` (global middleware),
    `DiscoveryConfig` (scanned directories, `src/` by default), `ServicesConfig`
@@ -56,8 +56,8 @@ scanner, the discovery classes and reflection are never loaded; `keel:compile` r
 of it in a separate process.
 
 Production caches do not refresh themselves: after a deploy run `bin/console keel:compile`
-or delete `var/cache/<env>/`. In debug only discovery is cached, validated by file count
-and newest mtime (a `stat()` pass; no file is read while nothing changed).
+or delete `var/cache/<env>/`. In debug only discovery is cached, validated against the path, size and modification time
+of each PHP file in the discovery directories.
 
 PHP cannot reload a class: when `container.php` is rewritten in a process that already loaded
 it (`App::compile()` followed by `App::boot()`, a long-lived worker), the next boot compares

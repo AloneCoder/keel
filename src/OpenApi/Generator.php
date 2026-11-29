@@ -12,7 +12,9 @@ use Keel\Auth\UrlSigner;
 use Keel\Http\Attribute\BodyLimit;
 use Keel\Http\Attribute\Deprecated;
 use Keel\Http\Attribute\FromBody;
+use Keel\Http\Attribute\FromCookie;
 use Keel\Http\Attribute\FromFile;
+use Keel\Http\Attribute\FromHeader;
 use Keel\Http\Attribute\FromQuery;
 use Keel\Http\Exception\HttpException;
 use Keel\Idempotency\Attribute\Idempotent;
@@ -51,7 +53,7 @@ final class Generator
      */
     public function generate(): array
     {
-        $schemas = new SchemaBuilder();
+        $schemas = new SchemaBuilder($this->config->problemDetails ? ['Problem'] : []);
         $paths = [];
         $securitySchemes = $this->securitySchemes();
         $usesProblem = false;
@@ -208,31 +210,31 @@ final class Generator
         $can = $route->option(Can::KEY);
         if ($this->config->problemDetails) {
             if ($hasInput) {
-                $responses[400] = self::problemResponse('Invalid request data', $usesProblem);
+                $responses[400] ??= self::problemResponse('Invalid request data', $usesProblem);
             }
             if (is_array($auth) || is_array($can)) {
-                $responses[401] = self::problemResponse('Authentication required', $usesProblem);
+                $responses[401] ??= self::problemResponse('Authentication required', $usesProblem);
                 if ((is_array($auth) && ($auth['roles'] ?? []) !== []) || is_array($can)) {
-                    $responses[403] = self::problemResponse(is_array($can) ? 'Not allowed' : 'Insufficient role', $usesProblem);
+                    $responses[403] ??= self::problemResponse(is_array($can) ? 'Not allowed' : 'Insufficient role', $usesProblem);
                 }
             }
             if ($signed) {
                 $responses[403] ??= self::problemResponse('Missing, invalid or expired URL signature', $usesProblem);
             }
             if ($route->option(RateLimit::KEY) !== null) {
-                $responses[429] = self::problemResponse('Rate limit exceeded', $usesProblem);
+                $responses[429] ??= self::problemResponse('Rate limit exceeded', $usesProblem);
             }
             if (is_array($idempotent)) {
-                $responses[409] = self::problemResponse('A request with this key is still being processed', $usesProblem);
-                $responses[422] = self::problemResponse('The key was used for a different request', $usesProblem);
+                $responses[409] ??= self::problemResponse('A request with this key is still being processed', $usesProblem);
+                $responses[422] ??= self::problemResponse('The key was used for a different request', $usesProblem);
             }
             $bodyLimit = $route->option(BodyLimit::KEY);
             if (is_array($bodyLimit)) {
                 if (is_int($bodyLimit['maxBytes'] ?? null) && $bodyLimit['maxBytes'] > 0) {
-                    $responses[413] = self::problemResponse(sprintf('Request body larger than %d bytes', $bodyLimit['maxBytes']), $usesProblem);
+                    $responses[413] ??= self::problemResponse(sprintf('Request body larger than %d bytes', $bodyLimit['maxBytes']), $usesProblem);
                 }
                 if (is_array($bodyLimit['contentTypes'] ?? null) && $bodyLimit['contentTypes'] !== []) {
-                    $responses[415] = self::problemResponse('Unsupported request body media type', $usesProblem);
+                    $responses[415] ??= self::problemResponse('Unsupported request body media type', $usesProblem);
                 }
             }
         }
@@ -265,11 +267,13 @@ final class Generator
             if (isset($match[2]) && $match[2] !== '' && !isset($schema['pattern']) && !isset($schema['enum'])) {
                 $schema['pattern'] = '^' . $match[2] . '$';
             }
-            $parameters[] = ['name' => $name, 'in' => 'path', 'required' => true, 'schema' => $schema];
+            $parameters[] = ['name' => $name, 'in' => 'path', 'required' => true, 'schema' => $schema ?: (object) []];
         }
 
         $requestBody = null;
         $files = [];
+        $properties = [];
+        $required = [];
         foreach ($method->getParameters() as $parameter) {
             $type = $parameter->getType();
             $class = $type instanceof \ReflectionNamedType && !$type->isBuiltin() ? $type->getName() : null;
@@ -277,36 +281,36 @@ final class Generator
             if ($parameter->getAttributes(FromFile::class) !== []) {
                 $name = $parameter->getAttributes(FromFile::class)[0]->newInstance()->name ?? $parameter->getName();
                 $binary = ['type' => 'string', 'format' => 'binary'];
+                $multiple = $type instanceof \ReflectionNamedType && in_array($type->getName(), ['array', 'iterable'], true);
                 $files[$name] = [
-                    'schema' => $class === null && $type instanceof \ReflectionNamedType && in_array($type->getName(), ['array', 'iterable'], true) ? ['type' => 'array', 'items' => $binary] : $binary,
-                    'required' => !$parameter->isDefaultValueAvailable() && !$parameter->allowsNull(),
+                    'schema' => $multiple ? ['type' => 'array', 'items' => $binary] : $binary,
+                    'required' => !$multiple && !$parameter->isDefaultValueAvailable() && !$parameter->allowsNull(),
                 ];
             } elseif ($parameter->getAttributes(FromQuery::class) !== []) {
-                if ($class !== null && class_exists($class)) {
+                if ($class !== null && class_exists($class) && !enum_exists($class)) {
                     foreach (self::constructorParameters($class) as $field) {
-                        $parameters[] = self::queryParameter($field, $schemas);
+                        $parameters[] = self::inputParameter($field, $schemas, 'query', $field->getName());
                     }
                 } else {
-                    $parameters[] = self::queryParameter($parameter, $schemas);
+                    $parameters[] = self::inputParameter($parameter, $schemas, 'query', $parameter->getName());
                 }
+            } elseif (($headers = $parameter->getAttributes(FromHeader::class)) !== []) {
+                $parameters[] = self::inputParameter($parameter, $schemas, 'header', $headers[0]->newInstance()->name);
+            } elseif (($cookies = $parameter->getAttributes(FromCookie::class)) !== []) {
+                $parameters[] = self::inputParameter($parameter, $schemas, 'cookie', $cookies[0]->newInstance()->name ?? $parameter->getName());
             } elseif ($parameter->getAttributes(FromBody::class) !== []) {
-                $schema = $class !== null && class_exists($class) ? $schemas->classSchema($class) : ['type' => 'object'];
-                $requestBody = ['required' => true, 'content' => ['application/json' => ['schema' => $schema]]];
+                $schema = $class !== null && class_exists($class) ? $schemas->classSchema($class) : ['type' => ['object', 'array']];
+                if (isset($schema['$ref']) && is_string($schema['$ref'])) {
+                    $component = $schemas->schemas()[substr($schema['$ref'], strlen('#/components/schemas/'))];
+                    $properties = is_array($component['properties'] ?? null) ? $component['properties'] : [];
+                    $required = is_array($component['required'] ?? null) ? $component['required'] : [];
+                }
+                $requestBody = ['required' => $required !== [], 'content' => ['application/json' => ['schema' => $schema]]];
             }
         }
 
         if ($files !== []) {
             // Uploads make the body multipart; a JSON DTO beside them is documented as its fields.
-            $properties = [];
-            $required = [];
-            $existing = $requestBody['content']['application/json']['schema'] ?? null;
-            if (is_array($existing) && isset($existing['$ref']) && is_string($existing['$ref'])) {
-                $component = $schemas->schemas()[substr($existing['$ref'], strlen('#/components/schemas/'))] ?? null;
-                if (is_array($component)) {
-                    $properties = is_array($component['properties'] ?? null) ? $component['properties'] : [];
-                    $required = is_array($component['required'] ?? null) ? $component['required'] : [];
-                }
-            }
             foreach ($files as $name => $file) {
                 $properties[$name] = $file['schema'];
                 if ($file['required']) {
@@ -317,7 +321,7 @@ final class Generator
             if ($required !== []) {
                 $schema['required'] = array_values(array_unique(array_filter($required, is_string(...))));
             }
-            $requestBody = ['required' => true, 'content' => ['multipart/form-data' => ['schema' => $schema]]];
+            $requestBody = ['required' => $required !== [], 'content' => ['multipart/form-data' => ['schema' => $schema]]];
         }
 
         return [$parameters, $requestBody, $parameters !== [] || $requestBody !== null];
@@ -338,10 +342,10 @@ final class Generator
     /**
      * @return array<string, mixed>
      */
-    private static function queryParameter(\ReflectionParameter $parameter, SchemaBuilder $schemas): array
+    private static function inputParameter(\ReflectionParameter $parameter, SchemaBuilder $schemas, string $location, string $name): array
     {
         $schema = $schemas->forParameter($parameter);
-        $entry = ['name' => $parameter->getName(), 'in' => 'query', 'schema' => $schema];
+        $entry = ['name' => $name, 'in' => $location, 'schema' => $schema ?: (object) []];
         if (!$parameter->isDefaultValueAvailable() && !$parameter->allowsNull()) {
             $entry['required'] = true;
         }
@@ -369,7 +373,7 @@ final class Generator
             $response = $attribute->newInstance();
             $entry = ['description' => $response->description !== '' ? $response->description : HttpException::reasonPhrase($response->status)];
             if ($response->type !== null) {
-                $entry['content'] = [$response->contentType => ['schema' => $schemas->named($response->type, $response->items)]];
+                $entry['content'] = [$response->contentType => ['schema' => $schemas->named($response->type, $response->items) ?: (object) []]];
             }
             $declared[$response->status] = $entry;
         }
@@ -405,7 +409,7 @@ final class Generator
         }
 
         $schema = $schemas->forType($type, DocTypes::returnItems($method));
-        $entry['content'] = ['application/json' => ['schema' => $schema]];
+        $entry['content'] = ['application/json' => ['schema' => $schema ?: (object) []]];
 
         return [$status => $entry];
     }

@@ -23,7 +23,11 @@ readonly class PageRequest
         public int $page = 1,
         #[Range(min: 1, max: self::MAX_PER_PAGE)]
         public int $perPage = self::DEFAULT_PER_PAGE,
-    ) {}
+    ) {
+        if ($page > 0 && $perPage > 0 && $page - 1 > intdiv(\PHP_INT_MAX, $perPage)) {
+            throw new \InvalidArgumentException('Page offset exceeds the integer range');
+        }
+    }
 
     public function offset(): int
     {

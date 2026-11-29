@@ -32,6 +32,7 @@ use Nyholm\Psr7\Stream;
 use Nyholm\Psr7\UploadedFile;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\UploadedFileInterface;
 
 #[CoversClass(LocalStorage::class)]
 #[CoversClass(FlysystemStorage::class)]
@@ -131,6 +132,49 @@ final class StorageTest extends TestCase
                 self::fail(sprintf('"%s" accepted', $bad));
             } catch (StorageException) {
             }
+        }
+    }
+
+    public function testLocalDiskRefusesLinkedDirectoriesAndPreservesFilesAfterFailedUploads(): void
+    {
+        $storage = new LocalStorage($this->dir);
+        $storage->write('docs/example.txt', 'original');
+        symlink($this->dir . '/docs', $this->dir . '/link');
+        try {
+            $storage->read('link/example.txt');
+            self::fail('expected a symbolic link to be refused');
+        } catch (StorageException $e) {
+            self::assertStringContainsString('symbolic link', $e->getMessage());
+        }
+        $upload = $this->createStub(UploadedFileInterface::class);
+        $upload->method('getError')->willReturn(\UPLOAD_ERR_OK);
+        $upload->method('moveTo')->willReturnCallback(static function (string $path): void {
+            file_put_contents($path, 'incomplete');
+            throw new \RuntimeException('transfer interrupted');
+        });
+        try {
+            $storage->upload($upload, 'docs/example.txt');
+            self::fail('expected the failed upload to be reported');
+        } catch (StorageException) {
+            self::assertSame('original', $storage->read('docs/example.txt'));
+            self::assertSame([], glob($this->dir . '/docs/*.tmp'));
+        }
+    }
+
+    public function testFailedStreamReadPreservesThePreviousFile(): void
+    {
+        $disk = new LocalStorage($this->dir);
+        $disk->write('existing.txt', 'original');
+        $input = fopen($this->dir . '/source.txt', 'wb');
+        self::assertNotFalse($input);
+        try {
+            $disk->write('existing.txt', $input);
+            self::fail('Expected an unreadable input stream to fail');
+        } catch (StorageException) {
+            self::assertSame('original', $disk->read('existing.txt'));
+            self::assertSame([], glob($this->dir . '/*.tmp'));
+        } finally {
+            fclose($input);
         }
     }
 

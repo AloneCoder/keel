@@ -101,8 +101,9 @@ return new HttpClientConfig(
 `RetryingClient` repeats a request after a network failure or one of `statuses`:
 
 - Only requests safe to repeat: `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, `TRACE`, or any
-  method with an `Idempotency-Key` header (pair it with `#[Idempotent]` on the server side). A
-  body that cannot be rewound is never sent twice; a seekable one is rewound before each attempt.
+  method with an `Idempotency-Key` header (pair it with `#[Idempotent]` on the server side).
+  Before a retry, the client restores the stream position used for the first attempt.
+  If that fails, it returns the last response or rethrows the network exception.
 - Waits `delay × multiplier^(n-1)`, capped at `maxDelay`, with jitter. A `Retry-After` (seconds
   or an HTTP date) replaces the backoff; a `Retry-After` above `maxDelay` returns the response at
   once, since the wait would hold the worker that serves a client.

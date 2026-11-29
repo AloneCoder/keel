@@ -7,7 +7,7 @@ namespace Keel\I18n;
 /**
  * Register one in config/i18n.php and load I18nProvider:
  *
- *   static fn(string $projectDir): I18nConfig => new I18nConfig(
+ *   static fn(Env $env, string $projectDir): I18nConfig => new I18nConfig(
  *       path: $projectDir . '/translations',      // <path>/<locale>/<domain>.php
  *       locales: ['en', 'ru'],
  *       defaultLocale: 'en',
@@ -25,6 +25,8 @@ final readonly class I18nConfig
 
     public string $defaultLocale;
 
+    public ?string $fallbackLocale;
+
     /**
      * @param string       $path           directory of the translation files
      * @param list<string> $locales        supported locales, BCP 47 tags ("en", "pt-BR"); the first is the default when $defaultLocale is null
@@ -35,7 +37,7 @@ final readonly class I18nConfig
         public string $path,
         array $locales = ['en'],
         ?string $defaultLocale = null,
-        public ?string $fallbackLocale = null,
+        ?string $fallbackLocale = null,
         public string $domain = 'messages',
         public bool $fromPath = false,
         public ?string $queryParam = null,
@@ -55,7 +57,8 @@ final readonly class I18nConfig
         if (!in_array($this->defaultLocale, $this->locales, true)) {
             throw new \InvalidArgumentException(sprintf('Default locale "%s" is not among the supported locales', $this->defaultLocale));
         }
-        if ($fallbackLocale !== null && !in_array(self::normalize($fallbackLocale), $this->locales, true)) {
+        $this->fallbackLocale = $fallbackLocale === null ? null : self::normalize($fallbackLocale);
+        if ($fallbackLocale !== null && !in_array($this->fallbackLocale, $this->locales, true)) {
             throw new \InvalidArgumentException(sprintf('Fallback locale "%s" is not among the supported locales', $fallbackLocale));
         }
         if ($path === '') {

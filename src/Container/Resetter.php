@@ -23,11 +23,16 @@ final class Resetter
     public static function reset(iterable $instances): void
     {
         $failures = [];
+        $seen = [];
         foreach ($instances as $instance) {
-            if (!$instance instanceof Resettable || Instantiator::isUninitializedLazy($instance)) {
+            if (!$instance instanceof Resettable) {
                 continue;
             }
-
+            $id = spl_object_id($instance);
+            if (isset($seen[$id]) || Instantiator::isUninitializedLazy($instance)) {
+                continue;
+            }
+            $seen[$id] = true;
             try {
                 $instance->reset();
             } catch (\Throwable $exception) {

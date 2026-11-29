@@ -81,8 +81,8 @@ final class InstallCommand extends Command
         }
         if ($packages !== [] && $input->getOption('no-composer') !== true) {
             $composer = $input->getOption('composer');
-            $command = (is_string($composer) ? escapeshellcmd($composer) : 'composer') . ' require ' . implode(' ', array_map(escapeshellarg(...), array_keys($packages)));
-            $output->writeln($prefix . 'run ' . $command);
+            $command = [is_string($composer) ? $composer : 'composer', 'require', ...array_keys($packages)];
+            $output->writeln($prefix . 'run ' . implode(' ', array_map(escapeshellarg(...), $command)));
             if (!$dryRun && $this->composer($command) !== 0) {
                 $output->writeln('<error>composer require failed; nothing else was changed</error>');
 
@@ -181,9 +181,10 @@ final class InstallCommand extends Command
         return $status === ConfigEditor::MANUAL;
     }
 
-    private function composer(string $command): int
+    /** @param non-empty-list<string> $command */
+    private function composer(array $command): int
     {
-        $process = proc_open($command, [\STDIN, \STDOUT, \STDERR], $pipes, $this->app->projectDir);
+        $process = @proc_open($command, [\STDIN, \STDOUT, \STDERR], $pipes, $this->app->projectDir);
         if (!is_resource($process)) {
             return 1;
         }

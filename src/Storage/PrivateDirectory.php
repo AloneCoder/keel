@@ -11,8 +11,25 @@ namespace Keel\Storage;
 final class PrivateDirectory
 {
     /**
-     * Refuses a symlink, a world-writable directory, one owned by another user (root only when not
-     * group-writable) and one below a world-writable ancestor without the sticky bit. Ancestors are
+     * Matches filenames inside a directory whose own name may contain glob metacharacters.
+     *
+     * @return \Generator<int, string>
+     */
+    public static function files(string $directory, string $pattern): \Generator
+    {
+        if (!is_dir($directory)) {
+            return;
+        }
+        foreach (new \DirectoryIterator($directory) as $entry) {
+            if (fnmatch($pattern, $entry->getFilename()) && $entry->isFile()) {
+                yield $entry->getPathname();
+            }
+        }
+    }
+
+    /**
+     * Requires a directory owned by the application user or root, with no group or other write bits.
+     * Refuses symlinks and world-writable ancestors without the sticky bit. Ancestors are
      * checked by their canonical path, so an operating system's own symlink (such as /var on macOS)
      * does not weaken or prevent the check. A directory that does not exist yet passes. No result is
      * kept, as it can be swapped while a worker runs.
@@ -23,10 +40,11 @@ final class PrivateDirectory
      */
     public static function assert(string $directory, string $label): void
     {
-        if (is_link($directory)) {
+        clearstatcache(true);
+        if (is_link(rtrim($directory, DIRECTORY_SEPARATOR))) {
             throw new \RuntimeException(sprintf('%s "%s" is a symbolic link; refusing to use it', $label, $directory));
         }
-        $directory = realpath($directory) ?: $directory;
+        $canonical = realpath($directory);
         $mode = @fileperms($directory);
         $owner = @fileowner($directory);
         if ($mode === false || $owner === false) {
@@ -34,10 +52,10 @@ final class PrivateDirectory
         }
         // Its owner can write into it whatever the mode says: another user who created it first
         // (a predictable name in a shared /tmp) would plant files.
-        if (($mode & 0o002) !== 0 || ($owner !== self::uid() && ($owner !== 0 || ($mode & 0o020) !== 0))) {
-            throw new \RuntimeException(sprintf('%s "%s" is writable by everyone or owned by someone else; use a private directory', $label, $directory));
+        if (($mode & 0o022) !== 0 || ($owner !== self::uid() && $owner !== 0)) {
+            throw new \RuntimeException(sprintf('%s "%s" is group-writable, world-writable or owned by someone else; use a private directory', $label, $directory));
         }
-        if (self::replaceable($directory)) {
+        if (self::replaceable($directory) || ($canonical !== false && $canonical !== $directory && self::replaceable($canonical))) {
             throw new \RuntimeException(sprintf('%s "%s" is below a directory anyone can rename it in; configure a private directory, or set the sticky bit (chmod +t)', $label, $directory));
         }
     }

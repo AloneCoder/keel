@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Keel\Tests\Http;
 
+use Keel\Container\Definitions;
 use Keel\Http\CallableHandler;
 use Keel\Http\Middleware\CorsConfig;
 use Keel\Http\Middleware\CorsMiddleware;
 use Keel\Http\Middleware\RequestIdMiddleware;
 use Keel\Http\Middleware\TrustedProxiesConfig;
 use Keel\Http\Middleware\TrustedProxiesMiddleware;
+use Keel\Kernel\Kernel;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -57,6 +59,7 @@ final class MiddlewareSetTest extends TestCase
         self::assertSame('GET, POST, PUT, PATCH, DELETE, OPTIONS', $preflight->getHeaderLine('Access-Control-Allow-Methods'));
         self::assertSame('60', $preflight->getHeaderLine('Access-Control-Max-Age'));
         self::assertSame('true', $preflight->getHeaderLine('Access-Control-Allow-Credentials'));
+        self::assertSame(['Origin', 'Access-Control-Request-Method', 'Access-Control-Request-Headers'], $preflight->getHeader('Vary'));
 
         $simple = $cors->process(new ServerRequest('GET', '/api', ['Origin' => 'https://x.preview.example.com']), $this->handler());
         self::assertNotNull($this->seen);
@@ -66,12 +69,22 @@ final class MiddlewareSetTest extends TestCase
 
         $denied = $cors->process(new ServerRequest('OPTIONS', '/api', ['Origin' => 'https://evil.test', 'Access-Control-Request-Method' => 'GET']), $this->handler());
         self::assertSame(403, $denied->getStatusCode());
+        self::assertContains('Origin', $denied->getHeader('Vary'));
 
         $deniedSimple = $cors->process(new ServerRequest('GET', '/api', ['Origin' => 'https://evil.test']), $this->handler());
         self::assertFalse($deniedSimple->hasHeader('Access-Control-Allow-Origin'));
 
         $noOrigin = $cors->process(new ServerRequest('GET', '/api'), $this->handler());
         self::assertFalse($noOrigin->hasHeader('Access-Control-Allow-Origin'));
+        self::assertContains('Origin', $noOrigin->getHeader('Vary'));
+
+        $ordinaryOptions = $cors->process(new ServerRequest('OPTIONS', '/api'), $this->handler());
+        self::assertContains('Access-Control-Request-Method', $ordinaryOptions->getHeader('Vary'));
+
+        $error = Kernel::build(new Definitions(), [], [$cors])->handle(new ServerRequest('GET', '/missing', ['Origin' => 'https://app.example.com']));
+        self::assertSame(404, $error->getStatusCode());
+        self::assertSame('https://app.example.com', $error->getHeaderLine('Access-Control-Allow-Origin'));
+        self::assertContains('Origin', $error->getHeader('Vary'));
     }
 
     public function testCorsWildcardWithoutCredentialsSendsStar(): void

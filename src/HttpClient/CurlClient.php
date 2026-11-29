@@ -48,9 +48,15 @@ final class CurlClient implements ClientInterface
     public function sendRequest(RequestInterface $request): ResponseInterface
     {
         $current = $request;
+        foreach ($this->config->headers as $name => $value) {
+            if (!$current->hasHeader($name)) {
+                $current = $current->withHeader($name, $value);
+            }
+        }
+        $payload = null;
         $deadline = hrtime(true) + (int) ($this->config->timeout * 1e9);
         for ($hop = 0; ; $hop++) {
-            $response = $this->execute($current, $request, $deadline);
+            $response = $this->execute($current, $request, $deadline, $payload);
             $target = $this->redirectTarget($current, $response);
             if ($target === null || $hop >= $this->config->maxRedirects) {
                 return $response;
@@ -63,7 +69,7 @@ final class CurlClient implements ClientInterface
      * One request on the wire, as given; $original is what the exceptions report, $deadline (hrtime)
      * when the whole exchange, redirects included, runs out of time.
      */
-    private function execute(RequestInterface $request, RequestInterface $original, int $deadline): ResponseInterface
+    private function execute(RequestInterface $request, RequestInterface $original, int $deadline, ?string &$payload): ResponseInterface
     {
         $scheme = $request->getUri()->getScheme();
         if (!in_array($scheme, ['http', 'https'], true)) {
@@ -131,29 +137,32 @@ final class CurlClient implements ClientInterface
         }
 
         $headers = [];
-        $sameOrigin = self::origin($request->getUri()) === self::origin($original->getUri());
-        foreach ($this->config->headers as $name => $value) {
-            if (!$request->hasHeader($name) && ($sameOrigin || !$this->isCredential($name))) {
-                $headers[] = $name . ': ' . $value;
-            }
-        }
         foreach ($request->getHeaders() as $name => $values) {
             foreach ($values as $value) {
                 $headers[] = $name . ': ' . $value;
             }
         }
 
-        $body = $request->getBody();
-        if ($body->getSize() !== 0 && !in_array($method, ['GET', 'HEAD'], true)) {
-            if ($body->isSeekable()) {
-                $body->rewind();
+        if (!in_array($method, ['GET', 'HEAD'], true)) {
+            if ($payload === null) {
+                $body = $request->getBody();
+                try {
+                    if ($body->isSeekable()) {
+                        $body->rewind();
+                    }
+                    $payload = $body->getContents();
+                } catch (\RuntimeException $e) {
+                    throw new RequestException($original, 'Cannot read request body: ' . $e->getMessage());
+                }
             }
-            $options[\CURLOPT_POSTFIELDS] = (string) $body;
-            if (!$request->hasHeader('Content-Type')) {
-                $headers[] = 'Content-Type:';
+            if ($payload !== '') {
+                $options[\CURLOPT_POSTFIELDS] = $payload;
+                if (!$request->hasHeader('Content-Type')) {
+                    $headers[] = 'Content-Type:';
+                }
+            } elseif (in_array($method, ['POST', 'PUT', 'PATCH'], true) && !$request->hasHeader('Content-Length') && !$request->hasHeader('Transfer-Encoding')) {
+                $headers[] = 'Content-Length: 0';
             }
-        } elseif (in_array($method, ['POST', 'PUT', 'PATCH'], true)) {
-            $headers[] = 'Content-Length: 0';
         }
         $headers[] = 'Expect:';
         $options[\CURLOPT_HTTPHEADER] = $headers;
@@ -163,7 +172,6 @@ final class CurlClient implements ClientInterface
             $error = curl_error($handle);
             $code = curl_errno($handle);
             // The handle may be in a bad state after a failure: start over next time.
-            curl_close($handle);
             $this->handle = null;
             if ($limit !== null && in_array($code, [\CURLE_WRITE_ERROR, \CURLE_FILESIZE_EXCEEDED], true)) {
                 throw new RequestException($original, sprintf('Response body exceeds %d bytes (HttpClientConfig::$maxResponseSize)', $limit));
@@ -208,17 +216,6 @@ final class CurlClient implements ClientInterface
         }
 
         return $next;
-    }
-
-    private function isCredential(string $header): bool
-    {
-        foreach ([...self::CREDENTIALS, ...$this->config->credentialHeaders] as $credential) {
-            if (strcasecmp($header, $credential) === 0) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static function origin(UriInterface $uri): string
@@ -276,13 +273,11 @@ final class CurlClient implements ClientInterface
             }
             $output[] = $segment;
         }
-        $result = implode('/', $output);
-        $last = $path !== '' ? substr($path, -2) : '';
-        if (($last === '/.' || $last === '..') && !str_ends_with($result, '/')) {
-            $result .= '/';
+        if (str_ends_with($path, '/.') || str_ends_with($path, '/..')) {
+            $output[] = '';
         }
 
-        return $result;
+        return implode('/', $output);
     }
 
     /**

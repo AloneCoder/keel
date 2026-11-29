@@ -31,7 +31,13 @@ final class RedisStorage implements SessionStorageInterface, SessionExpiry
     public function write(string $id, array $data, int $ttl): void
     {
         $payload = json_encode($data, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
-        if (!$this->redis->setex($this->key($id), max(1, $ttl), $payload)) {
+        $key = $this->key($id);
+        if ($ttl <= 0) {
+            $this->redis->del($key);
+
+            return;
+        }
+        if (!$this->redis->setex($key, $ttl, $payload)) {
             throw new \RuntimeException('Cannot write the session to Redis');
         }
     }
@@ -50,7 +56,7 @@ final class RedisStorage implements SessionStorageInterface, SessionExpiry
         }
         $ttl = $this->redis->ttl($this->key($id));
 
-        return is_int($ttl) && $ttl > 0 ? time() + $ttl : null;
+        return is_int($ttl) && $ttl >= 0 ? time() + $ttl : null;
     }
 
     private function key(string $id): string

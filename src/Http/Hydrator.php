@@ -121,6 +121,7 @@ final class Hydrator
             return $reflection->newInstance();
         }
 
+        $initialErrors = count($errors);
         $arguments = [];
         foreach ($constructor->getParameters() as $parameter) {
             $name = $parameter->getName();
@@ -143,7 +144,7 @@ final class Hydrator
             }
         }
 
-        if ($errors !== []) {
+        if (count($errors) > $initialErrors) {
             // Constructing with placeholders would raise TypeErrors; the caller reports the errors.
             return $reflection->newInstanceWithoutConstructor();
         }
@@ -261,11 +262,10 @@ final class Hydrator
         if (is_float($value) && is_finite($value) && floor($value) === $value && $value >= (float) \PHP_INT_MIN && $value < -(float) \PHP_INT_MIN) {
             return (int) $value;
         }
-        if (is_string($value) && preg_match('/^-?\d+$/D', $value) === 1) {
-            $digits = ltrim(ltrim($value, '-'), '0');
-            $limit = $value[0] === '-' ? ltrim((string) \PHP_INT_MIN, '-') : (string) \PHP_INT_MAX;
-            if (strlen($digits) < strlen($limit) || (strlen($digits) === strlen($limit) && strcmp($digits, $limit) <= 0)) {
-                return (int) $value;
+        if (is_string($value)) {
+            $integer = self::parseInteger($value);
+            if ($integer !== null) {
+                return $integer;
             }
         }
 
@@ -274,16 +274,28 @@ final class Hydrator
         return null;
     }
 
+    private static function parseInteger(string $value): ?int
+    {
+        if (preg_match('/^-?\d+$/D', $value) !== 1) {
+            return null;
+        }
+        $digits = ltrim(ltrim($value, '-'), '0');
+        $limit = $value[0] === '-' ? ltrim((string) \PHP_INT_MIN, '-') : (string) \PHP_INT_MAX;
+
+        return strlen($digits) < strlen($limit) || (strlen($digits) === strlen($limit) && strcmp($digits, $limit) <= 0)
+            ? (int) $value : null;
+    }
+
     /**
      * @param list<string> $errors
      */
     private function toFloat(mixed $value, string $path, array &$errors): ?float
     {
-        if (is_int($value) || is_float($value)) {
-            return (float) $value;
-        }
-        if (is_string($value) && is_numeric($value)) {
-            return (float) $value;
+        if (is_numeric($value)) {
+            $number = (float) $value;
+            if (is_finite($number)) {
+                return $number;
+            }
         }
 
         $errors[] = sprintf('%s: must be a number', $path);
@@ -385,7 +397,7 @@ final class Hydrator
 
         if (is_subclass_of($enum, \BackedEnum::class)) {
             $backing = (string) new \ReflectionEnum($enum)->getBackingType();
-            $candidate = $backing === 'int' ? (is_int($value) || (is_string($value) && ctype_digit($value)) ? (int) $value : null)
+            $candidate = $backing === 'int' ? (is_string($value) ? self::parseInteger($value) : (is_int($value) ? $value : null))
                 : (is_string($value) ? $value : null);
             $case = $candidate === null ? null : $enum::tryFrom($candidate);
             if ($case !== null) {

@@ -28,10 +28,15 @@ final class GlobalsRequestCreator implements ServerRequestCreatorInterface
         $proto = $_SERVER[self::PROTO];
         unset($_SERVER[self::PROTO]);
         try {
-            return $this->creator->fromGlobals();
+            $request = $this->creator->fromGlobals();
         } finally {
             $_SERVER[self::PROTO] = $proto;
         }
+
+        // On SAPIs without getallheaders(), nyholm also reads the headers from the masked array.
+        return !$request->hasHeader('X-Forwarded-Proto') && is_string($proto)
+            ? $request->withHeader('X-Forwarded-Proto', $proto)
+            : $request;
     }
 
     /**

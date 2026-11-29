@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Keel\Http\Middleware;
 
+use Keel\Http\ErrorResponseHooks;
+use Keel\Http\Vary;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -13,7 +15,7 @@ use Psr\Http\Server\RequestHandlerInterface;
 /**
  * Cross-origin resource sharing. Preflight requests (OPTIONS + Access-Control-Request-Method)
  * are answered here with 204 and never reach the router; other cross-origin requests get the
- * CORS headers added to the response. Requests without an Origin header pass through untouched.
+ * CORS headers added to the response. Every variant identifies its request headers for caches.
  */
 final class CorsMiddleware implements MiddlewareInterface
 {
@@ -27,31 +29,39 @@ final class CorsMiddleware implements MiddlewareInterface
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
         $origin = $request->getHeaderLine('Origin');
-        if ($origin === '') {
-            return $handler->handle($request);
-        }
+        $allowed = $origin !== '' && $this->config->allowsOrigin($origin);
+        $options = $request->getMethod() === 'OPTIONS';
+        $preflight = $options && $origin !== '' && $request->hasHeader('Access-Control-Request-Method');
+        $apply = function (ResponseInterface $response) use ($allowed, $origin, $options, $preflight): ResponseInterface {
+            $response = $this->vary($response, $options);
+            if (!$allowed) {
+                return $response;
+            }
+            if (!$preflight && $this->config->exposedHeaders !== []) {
+                $response = $response->withHeader('Access-Control-Expose-Headers', implode(', ', $this->config->exposedHeaders));
+            }
 
-        if (!$this->config->allowsOrigin($origin)) {
-            return $this->isPreflight($request)
-                ? $this->responses->createResponse(403)
-                : $handler->handle($request)->withAddedHeader('Vary', 'Origin');
-        }
+            return $this->decorate($response, $origin);
+        };
 
-        if ($this->isPreflight($request)) {
-            return $this->decorate($this->preflight($request), $origin);
+        if ($preflight) {
+            return $apply($allowed ? $this->preflight($request) : $this->responses->createResponse(403));
         }
+        ErrorResponseHooks::of($request)?->add($apply);
 
-        $response = $this->decorate($handler->handle($request), $origin);
-        if ($this->config->exposedHeaders !== []) {
-            $response = $response->withHeader('Access-Control-Expose-Headers', implode(', ', $this->config->exposedHeaders));
-        }
-
-        return $response;
+        return $apply($handler->handle($request));
     }
 
-    private function isPreflight(ServerRequestInterface $request): bool
+    private function vary(ResponseInterface $response, bool $options): ResponseInterface
     {
-        return $request->getMethod() === 'OPTIONS' && $request->hasHeader('Access-Control-Request-Method');
+        $fields = ['Origin'];
+        if ($options) {
+            $fields[] = 'Access-Control-Request-Method';
+            if (in_array('*', $this->config->allowedHeaders, true)) {
+                $fields[] = 'Access-Control-Request-Headers';
+            }
+        }
+        return Vary::add($response, ...$fields);
     }
 
     private function preflight(ServerRequestInterface $request): ResponseInterface
@@ -70,9 +80,7 @@ final class CorsMiddleware implements MiddlewareInterface
     private function decorate(ResponseInterface $response, string $origin): ResponseInterface
     {
         $anyOrigin = in_array('*', $this->config->allowedOrigins, true) && !$this->config->allowCredentials;
-        $response = $response
-            ->withHeader('Access-Control-Allow-Origin', $anyOrigin ? '*' : $origin)
-            ->withAddedHeader('Vary', 'Origin');
+        $response = $response->withHeader('Access-Control-Allow-Origin', $anyOrigin ? '*' : $origin);
 
         return $this->config->allowCredentials ? $response->withHeader('Access-Control-Allow-Credentials', 'true') : $response;
     }

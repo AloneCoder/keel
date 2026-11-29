@@ -40,9 +40,10 @@ final class MetricsMiddleware implements MiddlewareInterface
     ) {
         $this->config = $config ?? new MetricsConfig();
         if (!$registry->has(self::REQUESTS)) {
-            $registry
-                ->counter(self::REQUESTS, 'HTTP requests handled', ['method', 'route', 'status'])
-                ->histogram(self::DURATION, 'HTTP request duration in seconds', ['method', 'route'], $this->config->buckets);
+            $registry->counter(self::REQUESTS, 'HTTP requests handled', ['method', 'route', 'status']);
+        }
+        if (!$registry->has(self::DURATION)) {
+            $registry->histogram(self::DURATION, 'HTTP request duration in seconds', ['method', 'route'], $this->config->buckets);
         }
         if (!$registry->has(self::MEMORY)) {
             $registry->gauge(self::MEMORY, 'Memory held by the PHP process that answered the last request, in bytes (memory_get_usage(true))');

@@ -39,6 +39,20 @@ final class RedisTest extends TestCase
         self::assertFalse($config->persistent);
         self::assertSame(['sessions', 'metrics'], $config->use);
 
+        $acl = RedisConfig::fromUrl('redis://some%2Duser:secret@host/01');
+        self::assertSame('some-user', $acl->username);
+        self::assertSame('secret', $acl->auth);
+        self::assertSame(1, $acl->database);
+        self::assertNull($config->username);
+        foreach (['redis://host/3oops', 'redis://host//3', 'redis://host/999999999999999999999999'] as $invalid) {
+            try {
+                RedisConfig::fromUrl($invalid);
+                self::fail('Invalid Redis database was accepted');
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString('database', $e->getMessage());
+            }
+        }
+
         $tls = RedisConfig::fromUrl('rediss://user@host');
         self::assertSame('tls://host', $tls->host);
         self::assertSame('user', $tls->auth);
@@ -107,6 +121,9 @@ final class RedisTest extends TestCase
 
         $counters = RedisProvider::counters($redis, $config);
         self::assertSame(1, $counters->increment('k', 60));
+        $ttl = $redis->ttl($config->prefix . 'rl:k');
+        self::assertGreaterThan(0, $ttl);
+        self::assertLessThanOrEqual(60, $ttl);
         self::assertSame(2, $counters->increment('k', 60));
         self::assertInstanceOf(RedisCounters::class, $counters);
         self::assertSame(2, $counters->current('k'), 'reading does not count');

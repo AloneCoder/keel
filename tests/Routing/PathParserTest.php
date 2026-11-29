@@ -64,6 +64,8 @@ final class PathParserTest extends TestCase
         yield 'invalid pattern' => ['/{a:[}'];
         yield 'unclosed brace' => ['/{a'];
         yield 'bad name' => ['/{1a}'];
+        yield 'bad name before valid placeholder' => ['/{1a}/{id}'];
+        yield 'unclosed placeholder after valid placeholder' => ['/{id}/{name'];
         yield 'named group would shift the group count' => ['/{a:(?<n>\d+)}'];
         yield 'python-style named group' => ['/{a:(?P<n>\d+)}'];
         yield 'pattern that closes the enclosing group' => ['/{a:\d+)|(.*}'];

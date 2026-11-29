@@ -10,6 +10,7 @@ use Keel\OpenApi\SchemaBuilder;
 use Keel\Validation\Alnum;
 use Keel\Validation\Date;
 use Keel\Validation\Each;
+use Keel\Validation\File;
 use Keel\Validation\Hostname;
 use Keel\Validation\Ip;
 use Keel\Validation\Json;
@@ -17,14 +18,18 @@ use Keel\Validation\NotBlank;
 use Keel\Validation\Timezone;
 use Keel\Validation\Unique;
 use Keel\Validation\Uuid;
+use Nyholm\Psr7\Stream;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\StreamInterface;
+use Psr\Http\Message\UploadedFileInterface;
 
 #[CoversClass(Uuid::class)]
 #[CoversClass(Ip::class)]
 #[CoversClass(Date::class)]
 #[CoversClass(Alnum::class)]
 #[CoversClass(Each::class)]
+#[CoversClass(File::class)]
 #[CoversClass(Unique::class)]
 #[CoversClass(Hostname::class)]
 #[CoversClass(Json::class)]
@@ -115,9 +120,11 @@ final class RulesTest extends TestCase
         self::assertNull(new Date('d.m.Y')->check('31.12.2026'));
         self::assertNotNull(new Date('d.m.Y')->check('2026-12-31'));
         self::assertNotNull(new Date()->check('2026-1-5'), 'the format is exact');
+        self::assertSame('invalid date', new Date(message: 'invalid date')->check("2026-01-05\0"));
         self::assertNull(new Hostname(requireTld: false)->check('localhost'));
         self::assertNotNull(new Hostname()->check('localhost'));
         self::assertNotNull(new Hostname()->check('example.123'));
+        self::assertNotNull(new Hostname()->check('example.com..'));
         self::assertNotNull(new Hostname()->check(str_repeat('a', 64) . '.com'));
         self::assertNull(new Json()->check('null'));
         self::assertNull(new Timezone()->check('UTC'));
@@ -156,5 +163,27 @@ final class RulesTest extends TestCase
         self::assertSame(5, $property('tags')['maxItems']);
         self::assertSame(['type' => 'string', 'minLength' => 1, 'maxLength' => 10], $property('tags')['items']);
         self::assertSame(['type' => 'string', 'format' => 'hostname'], $property('servers')['items']);
+    }
+
+    public function testFileChecksPreserveTheStreamAndUseItsSizeWhenNeeded(): void
+    {
+        $stream = Stream::create('hello');
+        $stream->seek(2);
+        $upload = $this->createStub(UploadedFileInterface::class);
+        $upload->method('getSize')->willReturn(null);
+        $upload->method('getStream')->willReturn($stream);
+        self::assertSame('must be at most 4 bytes', new File(4)->check($upload));
+        self::assertSame('text/plain', File::sniff($upload));
+        self::assertSame(2, $stream->tell());
+
+        $forwardOnly = $this->createMock(StreamInterface::class);
+        $forwardOnly->method('isSeekable')->willReturn(false);
+        $forwardOnly->expects(self::never())->method('read');
+        $upload = $this->createStub(UploadedFileInterface::class);
+        $upload->method('getStream')->willReturn($forwardOnly);
+        self::assertNull(File::sniff($upload));
+
+        $this->expectException(\InvalidArgumentException::class);
+        File::bytes(\PHP_INT_MAX . 'K');
     }
 }

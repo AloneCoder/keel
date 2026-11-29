@@ -88,11 +88,25 @@ final class GeneratorTest extends TestCase
         self::assertSame('3.1.0', $doc['openapi']);
         self::assertSame(['title' => 'Tasks API', 'version' => '2.0.0', 'description' => 'Manage tasks'], $doc['info']);
         self::assertSame([['url' => 'https://api.example.com']], $doc['servers']);
-        self::assertSame(['/tasks', '/tasks/{id}', '/tasks/export', '/tasks/{id}/owner', '/tasks/sync', '/legacy/export'], array_keys(self::node($doc, 'paths')));
+        self::assertSame(['/tasks', '/tasks/{id}', '/tasks/export', '/tasks/{id}/owner', '/tasks/sync', '/legacy/export', '/legacy/import'], array_keys(self::node($doc, 'paths')));
         self::assertSame(['get', 'post'], array_keys(self::node($doc, 'paths', '/tasks')));
         self::assertSame(['get', 'delete'], array_keys(self::node($doc, 'paths', '/tasks/{id}')));
         self::assertSame(['bearer' => ['type' => 'http', 'scheme' => 'bearer']], self::node($doc, 'components', 'securitySchemes'));
-        self::assertSame(['CreateTask', 'Item', 'Problem', 'Tag', 'TaskView'], array_keys(self::node($doc, 'components', 'schemas')));
+        self::assertSame(['CreateTask', 'Item', 'Keel.Tests.OpenApi.Fixtures.Problem', 'Problem', 'Tag', 'TaskView'], array_keys(self::node($doc, 'components', 'schemas')));
+    }
+
+    public function testExplicitErrorSchemaHeaderCookieAndUnstructuredBody(): void
+    {
+        $doc = $this->document();
+        $operation = self::node($doc, 'paths', '/legacy/import', 'post');
+        self::assertSame([
+            ['name' => 'X-Tenant', 'in' => 'header', 'schema' => ['type' => 'integer'], 'required' => true],
+            ['name' => 'ui_locale', 'in' => 'cookie', 'schema' => ['type' => ['string', 'null'], 'default' => null]],
+        ], $operation['parameters']);
+        self::assertSame(['required' => false, 'content' => ['application/json' => ['schema' => ['type' => ['object', 'array']]]]], $operation['requestBody']);
+        self::assertSame('Row rejected', self::node($operation, 'responses', '400')['description']);
+        self::assertSame(['$ref' => '#/components/schemas/Keel.Tests.OpenApi.Fixtures.Problem'], self::node($operation, 'responses', '400', 'content', 'application/json', 'schema'));
+        self::assertArrayHasKey('detail', self::node($doc, 'components', 'schemas', 'Keel.Tests.OpenApi.Fixtures.Problem', 'properties'));
     }
 
     public function testOperationIdsAreUniqueAndDeclaredResponsesMergeOverTheDerivedOne(): void
@@ -163,7 +177,7 @@ final class GeneratorTest extends TestCase
         self::assertSame(['type' => 'array', 'items' => ['type' => 'string'], 'default' => []], $schema['labels']);
         self::assertSame(['type' => ['string', 'null'], 'pattern' => '^[a-z-]+$', 'default' => null], $schema['slug']);
         self::assertSame(['type' => 'string', 'enum' => ['open', 'closed'], 'default' => 'open'], $schema['state']);
-        self::assertSame(['oneOf' => [['type' => 'string'], ['type' => 'integer'], ['type' => 'null']], 'default' => null], $schema['external']);
+        self::assertSame(['anyOf' => [['type' => 'string'], ['type' => 'integer'], ['type' => 'null']], 'default' => null], $schema['external']);
         self::assertSame(['type' => ['string', 'null'], 'format' => 'date-time', 'default' => null], $schema['due']);
         self::assertSame(['type' => ['integer', 'null'], 'enum' => [1, 2, null], 'default' => null], $schema['fallback'], 'a nullable enum lists null');
         self::assertSame(['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Item'], 'default' => []], $schema['items'], 'element type from an imported alias');
@@ -200,7 +214,8 @@ final class GeneratorTest extends TestCase
     {
         $doc = $this->document(new OpenApiConfig(problemDetails: false));
         self::assertSame([200], array_keys(self::node($doc, 'paths', '/tasks', 'get', 'responses')));
-        self::assertArrayNotHasKey('Problem', self::node($doc, 'components', 'schemas'));
+        self::assertArrayHasKey('detail', self::node($doc, 'components', 'schemas', 'Problem', 'properties'));
+        self::assertArrayNotHasKey('status', self::node($doc, 'components', 'schemas', 'Problem', 'properties'));
         self::assertSame(['title' => 'API', 'version' => '1.0.0'], $doc['info']);
         self::assertArrayNotHasKey('servers', $doc);
     }
@@ -247,6 +262,12 @@ final class GeneratorTest extends TestCase
         self::assertSame(['type' => 'array', 'items' => ['type' => 'integer']], $builder->named('array', 'int'));
         self::assertSame([], $builder->named('Nope\Missing'));
         self::assertSame(['type' => 'number'], $builder->named('float'));
+        self::assertSame(['$ref' => '#/components/schemas/stdClass'], $builder->named(\stdClass::class));
+        self::assertSame(['type' => 'object'], $builder->schemas()['stdClass']);
+
+        $numeric = new \ReflectionFunction(static fn(int|float $value): int|float => $value);
+        self::assertSame(['anyOf' => [['type' => 'integer'], ['type' => 'number']]], $builder->forType($numeric->getReturnType()));
+        self::assertSame(['type' => 'array'], $builder->named('array'));
     }
 
     public function testDocTypesReadsBracketArraysAndIgnoresOtherShapes(): void

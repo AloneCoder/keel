@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow SemVer.
 Until 1.0.0 minor versions may contain breaking changes.
 
+## [Unreleased]
+
+### Fixed
+
+- HTTP and output caches honour route policies, conditional requests and response `Vary`.
+  HEAD responses retain their representation headers and have an empty body.
+- Redis uses the ACL username from the connection URL and isolates persistent connections by
+  credentials and database. `RedisConfig` also accepts a named `username` argument. Redis
+  counters use `EVAL` to apply the increment and its expiry atomically.
+- The file cache and session store require directories without group or other write permission.
+  Local storage rejects symbolic links below the configured root and preserves an existing file
+  when an upload fails.
+- Discovery finds routes and listeners supplied by traits, detects renamed source files in debug
+  mode and avoids registering the same listener twice on a rescan.
+- Locale negotiation sets `Vary` for the headers it consults. Fallback translations use the plural
+  rules of the catalogue that supplied the message.
+- OpenAPI preserves declared error responses and describes header and cookie parameters.
+  `SchemaBuilder` accepts reserved component names to avoid collisions with application schemas.
+
 ## [1.7.0] - 2026-11-05
 
 The findings of the 1.6.0 security review; upgrading is recommended, above all if you use

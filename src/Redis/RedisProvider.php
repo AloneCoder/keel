@@ -60,12 +60,12 @@ final class RedisProvider implements ServiceProvider
     {
         $redis = new \Redis();
         $connected = $config->persistent
-            ? $redis->pconnect($config->host, $config->port, $config->timeout, 'keel')
+            ? $redis->pconnect($config->host, $config->port, $config->timeout, 'keel:' . hash('sha256', serialize([$config->username, $config->auth, $config->database])))
             : $redis->connect($config->host, $config->port, $config->timeout);
         if (!$connected) {
             throw new \RuntimeException(sprintf('Cannot connect to Redis at %s:%d', $config->host, $config->port));
         }
-        if ($config->auth !== null && !$redis->auth($config->auth)) {
+        if ($config->auth !== null && !$redis->auth($config->username === null ? $config->auth : [$config->username, $config->auth])) {
             throw new \RuntimeException('Redis refused the password');
         }
         if ($config->database !== 0 && !$redis->select($config->database)) {

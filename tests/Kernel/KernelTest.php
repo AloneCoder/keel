@@ -17,6 +17,7 @@ use Keel\Kernel\ProblemDetails;
 use Keel\Kernel\RoutingMiddleware;
 use Keel\Routing\Route;
 use Keel\Routing\Router;
+use Keel\Runtime\GlobalsRequestCreator;
 use Keel\Tests\Kernel\Fixtures\ArrayLogger;
 use Keel\Tests\Kernel\Fixtures\BookingController;
 use Keel\Tests\Kernel\Fixtures\Clock;
@@ -198,6 +199,9 @@ final class KernelTest extends TestCase
 
         $head = $kernel->handle(new ServerRequest('HEAD', '/api/users/1'));
         self::assertSame(200, $head->getStatusCode());
+        self::assertSame('application/json', $head->getHeaderLine('Content-Type'));
+        self::assertSame('', (string) $head->getBody());
+        self::assertSame('', (string) $kernel->handle(new ServerRequest('HEAD', '/nope'))->getBody());
     }
 
     public function testEmptyUriPathIsTheRoot(): void
@@ -356,6 +360,19 @@ final class KernelTest extends TestCase
         $kernel = Kernel::build($definitions, [UserController::class]);
         self::assertInstanceOf(Psr17Factory::class, $kernel->container->get(ResponseFactoryInterface::class));
         self::assertInstanceOf(ServerRequestCreator::class, $kernel->container->get(ServerRequestCreatorInterface::class));
+    }
+
+    public function testCustomConcreteFactoryAndCoreAliasesReceiveTheDefaultInterfaceBindings(): void
+    {
+        $definitions = new Definitions();
+        $definitions->set('factory', Psr17Factory::class)->alias(Psr17Factory::class);
+        $definitions->set('responder', Responder::class)->alias(Responder::class);
+        $definitions->set(ServerRequestCreator::class);
+        $kernel = Kernel::build($definitions, []);
+
+        self::assertSame($kernel->container->get('factory'), $kernel->container->get(ResponseFactoryInterface::class));
+        self::assertSame($kernel->container->get('responder'), $kernel->container->get(Responder::class));
+        self::assertInstanceOf(GlobalsRequestCreator::class, $kernel->container->get(ServerRequestCreatorInterface::class));
     }
 
 
