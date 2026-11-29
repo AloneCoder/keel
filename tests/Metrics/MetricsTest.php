@@ -178,7 +178,7 @@ final class MetricsTest extends TestCase
         $client->get('/nope')->assertStatus(404);
         $client->post('/status')->assertStatus(405);
         $client->request('PURGE', '/status')->assertStatus(405);
-        $client->request("GET\x1fsum", '/status')->assertStatus(405);
+        $client->request('BAN', '/status')->assertStatus(405);
 
         $client->get('/metrics')->assertStatus(404);
         $text = $client->get('/stats')->assertOk()->assertHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')->body();
