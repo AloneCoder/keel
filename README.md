@@ -103,20 +103,32 @@ and `terminate()`.
 
 ## Roadmap
 
-1.0 closed the core; 1.1 added what a production API needs: authentication (`#[Auth]`, bearer,
-API key, HMAC), `#[RateLimit]`, health endpoints, Prometheus metrics, an OpenAPI 3.1 document
-derived from the code, and `keel:serve` for FrankenPHP worker mode in development. 1.2 wired the
-usual neighbours: PDO or Doctrine DBAL with health checks, Twig or Latte, a dependency-free PSR-16
-cache and a PSR-18 client on curl; 1.2.1 added the health-check and authenticator generators and
-widened mutation testing. 1.3 hardened the code after a full review, added `keel:doctor`, and
-closed the gaps against Slim and Lumen: optional path segments, redirects, route groups, HTTP
-caching, CSRF, policies, middleware with arguments, the `Input` reader, log channels, Redis and
-Memcached, file storage and localization. 1.4 added what other ecosystems ship first-party:
-security headers, body limits, trusted hosts, idempotency keys, Server-Timing, deprecation
-headers, streaming and Server-Sent Events, load shedding, lifecycle events, work after the
-response, a JWT/JWKS authenticator, an output cache with tags, `keel:install` and
-`keel:ai:init`. 1.5 added HTTP-client retries with a circuit breaker, signed URLs and Symfony Mailer. 1.5.1, 1.6 and 1.7 fixed the findings of security reviews. Next:
-feedback from real projects decides; queues and schedulers stay out of
-scope.
+### What's next
 
-License: MIT.
+Feedback from projects using Keel will guide the next release. Queues and schedulers remain outside the framework’s scope.
+
+### Released
+
+- **[1.7.0](CHANGELOG.md#170---2026-11-05) · Request handling.** Limited the cost of parsing large JSON objects and fixed idempotent retries for cookie sessions and multipart requests.
+
+- **[1.6.0](CHANGELOG.md#160---2026-11-04) · Access control and routing.** Class and method access rules now apply together. Route constraints also check decoded parameter values.
+
+- **[1.5.1](CHANGELOG.md#151---2026-10-29) · Security fixes.** Isolated cached responses and idempotency keys between clients and tightened request body limits.
+
+- **[1.5.0](CHANGELOG.md#150---2026-10-22) · Outgoing requests and mail.** Added HTTP retries with a circuit breaker, signed URLs and Symfony Mailer integration.
+
+- **[1.4.0](CHANGELOG.md#140---2026-10-22) · HTTP and workers.** Added idempotency keys, JWT/JWKS authentication, Server-Sent Events and tasks that run after the response.
+
+- **[1.3.0](CHANGELOG.md#130---2026-10-22) · Routing and application services.** Added route groups, CSRF protection, access policies, Redis and Memcached support, and `keel:doctor` diagnostics.
+
+- **[1.2.1](CHANGELOG.md#121---2026-10-21) · Tooling.** Added generators for health checks and authenticators and expanded mutation testing.
+
+- **[1.2.0](CHANGELOG.md#120---2026-10-21) · Integrations.** Added PDO and Doctrine DBAL with health checks, Twig and Latte, a dependency-free PSR-16 cache and a cURL-based PSR-18 client.
+
+- **[1.1.0](CHANGELOG.md#110---2026-10-21) · Production APIs.** Added authentication and rate limiting, health endpoints, Prometheus metrics and OpenAPI 3.1 generation. `keel:serve` added local development with FrankenPHP workers.
+
+- **[1.0.0](CHANGELOG.md#100---2026-10-21) · Stable API.** Established the [public API covered by semantic versioning](docs/en/api.md).
+
+## License
+
+[MIT](LICENSE).
